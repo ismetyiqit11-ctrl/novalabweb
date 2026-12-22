@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f5f6f2">
+<title>Nova Lab Studio — Yönetim</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f4f6f1;--paper:#fff;--ink:#171b17;--muted:#737b70;--green:#19b43e;--line:#e5e9e1;--red:#d94a4a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:"DM Sans",sans-serif}.shell{max-width:1120px;margin:auto;padding:28px 22px 60px}
+header{display:flex;align-items:center;justify-content:space-between;padding:12px 0 25px;border-bottom:1px solid var(--line);margin-bottom:30px}.brand{font:800 21px Manrope;letter-spacing:-1px}.brand span{color:var(--green)}.header-actions{display:flex;gap:10px;align-items:center}
+a{color:inherit;text-decoration:none}.btn{border:0;border-radius:999px;background:var(--ink);color:white;padding:12px 17px;font-weight:700;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px}.btn:hover{background:var(--green)}.btn.light{background:white;color:var(--ink);border:1px solid var(--line)}.btn.red{background:#fff0f0;color:var(--red)}.btn:disabled{opacity:.5;cursor:not-allowed}
+h1,h2,h3{font-family:Manrope;letter-spacing:-.7px}h1{font-size:34px;margin:0 0 7px}h2{font-size:19px;margin:0 0 18px}.muted{color:var(--muted);font-size:13px;line-height:1.6}.eyebrow{color:var(--green);font-size:10px;font-weight:800;letter-spacing:2px;text-transform:uppercase;margin-bottom:10px}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:20px;padding:24px;margin-top:22px;box-shadow:0 10px 35px #17231506}.login{max-width:430px;margin:9vh auto}.field{display:flex;flex-direction:column;gap:7px;margin:14px 0}.field label{font-size:12px;font-weight:700}.field input,.field textarea,.field select{width:100%;border:1px solid var(--line);background:#fbfcfa;border-radius:11px;padding:13px 14px;font:13px "DM Sans";outline:none}.field input:focus,.field textarea:focus,.field select:focus{border-color:var(--green);box-shadow:0 0 0 3px #19b43e18}.field textarea{min-height:100px;resize:vertical}.row{display:grid;grid-template-columns:1fr 1fr;gap:14px}.notice{padding:12px 14px;border-radius:11px;background:#eef8ef;color:#2b783b;font-size:12px;line-height:1.6;margin:14px 0}.notice.warn{background:#fff6e8;color:#8c6120}.notice.error{background:#fff0f0;color:#b83232}.hidden{display:none!important}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:24px}.stat{background:white;border:1px solid var(--line);border-radius:16px;padding:17px}.stat strong{display:block;font:800 27px Manrope}.stat span{font-size:11px;color:var(--muted)}
+.toolbar{display:flex;justify-content:space-between;align-items:center;gap:15px;margin-bottom:16px}.project-list{display:grid;gap:10px}.item{display:grid;grid-template-columns:86px 1fr auto;gap:15px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:10px}.thumb{width:86px;height:72px;border-radius:10px;object-fit:cover;background:#edf1e9}.item h3{font-size:14px;margin:0 0 5px}.item p{font-size:11px;color:var(--muted);margin:0}.status{font-size:10px;padding:6px 9px;border-radius:99px;background:#eef8ef;color:#23833a;display:inline-block;margin-top:7px}.status.draft{background:#f2f2f0;color:#72776e}.actions{display:flex;gap:7px;flex-wrap:wrap;justify-content:flex-end}
+.upload{border:1.5px dashed #cbd5c8;border-radius:14px;padding:18px;background:#fbfcfa}.upload input{width:100%;font-size:12px}.preview{display:flex;gap:9px;flex-wrap:wrap;margin-top:12px}.preview img{width:90px;height:76px;object-fit:cover;border-radius:9px;border:1px solid var(--line)}
+.form-actions{display:flex;gap:9px;justify-content:flex-end;margin-top:20px}.topline{display:flex;justify-content:space-between;gap:15px;align-items:flex-end}.small{font-size:11px;color:var(--muted)}
+@media(max-width:650px){.shell{padding:18px 14px 40px}header{align-items:flex-start}.header-actions{gap:6px}.btn{padding:11px 12px;font-size:11px}.stats{gap:8px}.stat{padding:12px}.stat strong{font-size:22px}.row{grid-template-columns:1fr}.panel{padding:17px}.item{grid-template-columns:65px 1fr}.thumb{width:65px;height:65px}.actions{grid-column:1/-1;justify-content:flex-start}.topline{align-items:flex-start;flex-direction:column}}
+</style>
+</head>
+<body>
+<div class="shell">
+<header><a class="brand" href="index.html">Nova<span>·Lab</span> <small style="font:500 10px 'DM Sans';letter-spacing:1px;color:#7b8378"> / STUDIO</small></a><div class="header-actions"><a class="btn light" href="index.html">Siteyi görüntüle ↗</a><button id="logout" class="btn hidden">Çıkış yap</button></div></header>
+
+<section id="loginView" class="panel login">
+  <div class="eyebrow">Güvenli giriş</div><h1>Yönetim paneli</h1><p class="muted">Nova Lab projelerini yönetmek için hesabınla giriş yap.</p>
+  <div id="loginMessage" class="notice warn">Önce supabase-config.js dosyasına Supabase URL ve anon key bilgilerini eklemelisin.</div>
+  <form id="loginForm"><div class="field"><label>E-posta</label><input id="email" type="email" placeholder="E-posta adresin" required autocomplete="username"></div><div class="field"><label>Şifre</label><input id="password" type="password" placeholder="Şifren" required autocomplete="current-password"></div><button class="btn" style="width:100%">Giriş yap <span>→</span></button></form>
+  <p class="small" style="margin-top:15px">Hesap, Supabase panelinden yönetici tarafından oluşturulur. Bu sayfada herkese açık kayıt formu yoktur.</p>
+</section>
+
+<section id="appView" class="hidden">
+  <div class="topline"><div><div class="eyebrow">Nova Lab / Kontrol merkezi</div><h1>Projelerin</h1><p class="muted">Yeni çalışmalarını yayınla, mevcut projelerini güncelle.</p></div><button id="newProject" class="btn">＋ Yeni proje ekle</button></div>
+  <div class="stats"><div class="stat"><strong id="totalCount">0</strong><span>Toplam proje</span></div><div class="stat"><strong id="publishedCount">0</strong><span>Yayındaki</span></div><div class="stat"><strong id="draftCount">0</strong><span>Taslak</span></div></div>
+  <div id="formPanel" class="panel hidden">
+    <div class="eyebrow">Proje bilgileri</div><h2 id="formTitle">Yeni proje oluştur</h2>
+    <form id="projectForm">
+      <input type="hidden" id="projectId">
+      <div class="row"><div class="field"><label>Proje adı *</label><input id="title" maxlength="90" required placeholder="Örn. Minimal masa lambası"></div>
+      <div class="field"><label>Kategori *</label><select id="category"><option value="3d">3D Tasarım</option><option value="baski">3D Baskı</option><option value="diger">Diğer Hobiler</option></select></div></div>
+      <div class="field"><label>Açıklama</label><textarea id="description" maxlength="500" placeholder="Projenin kısa hikâyesi, amacı ve detayları..."></textarea></div>
+      <div class="field"><label>Proje fotoğrafları *</label><div class="upload"><input id="images" type="file" accept="image/jpeg,image/png,image/webp" multiple><p class="small">JPG, PNG veya WebP. Birden fazla fotoğraf seçebilirsin. İlk fotoğraf kapak görseli olur. Her dosya en fazla 8 MB.</p><div id="preview" class="preview"></div></div></div>
+      <div class="field"><label style="display:flex;align-items:center;gap:9px"><input id="published" type="checkbox" checked style="width:auto"> Kaydedince web sitesinde yayınla</label></div>
+      <div id="formMessage" class="small"></div>
+      <div class="form-actions"><button type="button" id="cancelForm" class="btn light">Vazgeç</button><button id="saveProject" class="btn">Projeyi kaydet</button></div>
+    </form>
+  </div>
+  <div class="panel"><div class="toolbar"><div><h2 style="margin-bottom:4px">Tüm projeler</h2><span class="small">Projelerini buradan düzenleyebilir veya silebilirsin.</span></div><button id="refresh" class="btn light">↻ Yenile</button></div><div id="projectList" class="project-list"><p class="muted">Projeler yükleniyor...</p></div></div>
+</section>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="supabase-config.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const cfg=window.NOVA_SUPABASE||{};
+let db=null, projects=[], currentFiles=[];
+const configured=cfg.url&&cfg.anonKey&&!cfg.url.includes("YOUR_")&&!cfg.anonKey.includes("YOUR_");
+function message(el,text,type=""){el.textContent=text;el.className="notice "+type;}
+function escapeHtml(s){return String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function showApp(){ $("loginView").classList.add("hidden");$("appView").classList.remove("hidden");$("logout").classList.remove("hidden");loadProjects();}
+function showLogin(){ $("appView").classList.add("hidden");$("loginView").classList.remove("hidden");$("logout").classList.add("hidden");}
+async function loadProjects(){
+  $("projectList").innerHTML='<p class="muted">Projeler yükleniyor...</p>';
+  const {data,error}=await db.from("projects").select("*").order("created_at",{ascending:false});
+  if(error){$("projectList").innerHTML='<div class="notice error">'+escapeHtml(error.message)+'</div>';return;}
+  projects=data||[];$("totalCount").textContent=projects.length;$("publishedCount").textContent=projects.filter(p=>p.published).length;$("draftCount").textContent=projects.filter(p=>!p.published).length;
+  if(!projects.length){$("projectList").innerHTML='<p class="muted">Henüz proje eklenmemiş. İlk projen için “Yeni proje ekle” butonunu kullan.</p>';return;}
+  $("projectList").innerHTML=projects.map(p=>`<article class="item"><img class="thumb" src="${escapeHtml(p.cover_url)}" alt=""><div><h3>${escapeHtml(p.title)}</h3><p>${escapeHtml(p.description||"Açıklama eklenmemiş")} · ${p.category==="3d"?"3D Tasarım":p.category==="baski"?"3D Baskı":"Diğer Hobiler"}</p><span class="status ${p.published?"":"draft"}">${p.published?"Yayında":"Taslak"}</span></div><div class="actions"><button class="btn light edit" data-id="${p.id}">Düzenle</button><button class="btn red delete" data-id="${p.id}">Sil</button></div></article>`).join("");
+  document.querySelectorAll(".edit").forEach(b=>b.onclick=()=>editProject(b.dataset.id));
+  document.querySelectorAll(".delete").forEach(b=>b.onclick=()=>deleteProject(b.dataset.id));
+}
+function openForm(p=null){
+  $("formPanel").classList.remove("hidden");$("projectForm").reset();$("projectId").value=p?.id||"";
+  $("formTitle").textContent=p?"Projeyi düzenle":"Yeni proje oluştur";$("title").value=p?.title||"";$("description").value=p?.description||"";$("category").value=p?.category||"3d";$("published").checked=p?p.published:true;
+  currentFiles=p?.image_urls||[];$("preview").innerHTML=currentFiles.map(u=>`<img src="${escapeHtml(u)}" alt="Mevcut proje fotoğrafı">`).join("");
+  $("formMessage").textContent=p?"Mevcut fotoğraflar korunur. Yeni fotoğraf seçersen yeni kapak fotoğrafı olarak ilk seçtiğin kullanılır.":"";
+  $("formPanel").scrollIntoView({behavior:"smooth",block:"start"});
+}
+function editProject(id){const p=projects.find(x=>x.id===id);if(p)openForm(p);}
+$("newProject").onclick=()=>openForm();$("cancelForm").onclick=()=>$("formPanel").classList.add("hidden");$("refresh").onclick=loadProjects;
+$("images").onchange=()=>{$("preview").innerHTML=[...$("images").files].map(f=>`<span class="small">${escapeHtml(f.name)}</span>`).join("")||currentFiles.map(u=>`<img src="${escapeHtml(u)}" alt="">`).join("");};
+async function deleteProject(id){
+  const p=projects.find(x=>x.id===id);if(!p||!confirm(`“${p.title}” projesi silinsin mi?`))return;
+  const {error}=await db.from("projects").delete().eq("id",id);
+  if(error){alert("Silinemedi: "+error.message);return;}
+  // Storage objects are intentionally not auto-deleted; this avoids deleting shared files.
+  await loadProjects();
+}
+$("projectForm").onsubmit=async e=>{
+  e.preventDefault();const btn=$("saveProject");btn.disabled=true;btn.textContent="Kaydediliyor...";
+  try{
+    const selected=[...$("images").files];
+    if(selected.some(f=>f.size>8*1024*1024))throw new Error("Her fotoğraf en fazla 8 MB olmalı.");
+    if(!selected.length&&!currentFiles.length)throw new Error("Lütfen en az bir proje fotoğrafı seç.");
+    const uploaded=[];
+    for(const file of selected){
+      if(!["image/jpeg","image/png","image/webp"].includes(file.type))throw new Error("Sadece JPG, PNG veya WebP yükleyebilirsin.");
+      const ext=file.name.split(".").pop().toLowerCase().replace(/[^a-z0-9]/g,"")||"jpg";
+      const path=`${crypto.randomUUID()}.${ext}`;
+      const {error}=await db.storage.from("project-images").upload(path,file,{upsert:false,contentType:file.type});
+      if(error)throw error;
+      const {data}=db.storage.from("project-images").getPublicUrl(path);uploaded.push(data.publicUrl);
+    }
+    const urls=uploaded.length?uploaded:currentFiles;
+    const payload={title:$("title").value.trim(),description:$("description").value.trim(),category:$("category").value,cover_url:urls[0],image_urls:urls,published:$("published").checked};
+    const id=$("projectId").value;
+    const result=id?await db.from("projects").update(payload).eq("id",id):await db.from("projects").insert(payload);
+    if(result.error)throw result.error;
+    $("projectForm").reset();$("formPanel").classList.add("hidden");currentFiles=[];await loadProjects();
+  }catch(err){message($("formMessage"),err.message||"Bir hata oluştu.","error");}
+  finally{btn.disabled=false;btn.textContent="Projeyi kaydet";}
+};
+$("logout").onclick=async()=>{await db.auth.signOut();showLogin();};
+$("loginForm").onsubmit=async e=>{
+ e.preventDefault();if(!configured)return message($("loginMessage"),"Önce supabase-config.js dosyasını yapılandırmalısın.","warn");
+ const {error}=await db.auth.signInWithPassword({email:$("email").value,password:$("password").value});
+ if(error)return message($("loginMessage"),"Giriş yapılamadı: "+error.message,"error");
+ showApp();
+};
+if(!configured){message($("loginMessage"),"Kurulum gerekli: supabase-config.js içine Project URL ve anon/public key ekle. Sonra Supabase Authentication bölümünden yönetici hesabı oluştur.","warn");}
+else{
+ db=window.supabase.createClient(cfg.url,cfg.anonKey);
+ db.auth.getSession().then(({data})=>{if(data.session)showApp();});
+ db.auth.onAuthStateChange((_event,session)=>{if(session)showApp();else showLogin();});
+}
+</script>
+</body></html>

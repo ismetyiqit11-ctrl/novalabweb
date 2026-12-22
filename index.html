@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f6f2">
+  <meta name="description" content="Nova Lab — 3D tasarım, üretim ve yaratıcı projeler.">
+  <title>Nova Lab — Tasarla. Üret. Keşfet.</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root{--bg:#f5f6f2;--paper:#fff;--ink:#151713;--muted:#74796f;--green:#19b43e;--line:#e5e8e0;--dark:#171b17;--radius:24px;--max:1180px}
+    *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--ink);font-family:"DM Sans",sans-serif}a{color:inherit;text-decoration:none}button{font:inherit}
+    .wrap{width:min(var(--max),calc(100% - 48px));margin:auto}.topbar{height:82px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}
+    .brand{display:flex;align-items:center;gap:11px;font-family:Manrope,sans-serif;font-weight:800;letter-spacing:-1px}.brand img{width:44px;height:44px;object-fit:cover;object-position:center;border-radius:12px}.brand span{font-size:20px}.brand em{font-style:normal;color:var(--green)}
+    nav{display:flex;align-items:center;gap:34px;font-size:13px;color:#555b52}nav a{transition:.2s}nav a:hover{color:var(--green)}.nav-cta,.button{display:inline-flex;align-items:center;justify-content:center;gap:10px;background:var(--ink);color:white;padding:13px 19px;border-radius:999px;font-size:13px;font-weight:700;transition:.25s;border:0;cursor:pointer}.nav-cta:hover,.button:hover{background:var(--green);transform:translateY(-2px)}.menu{display:none;background:none;border:0;font-size:25px}
+    .hero{padding:88px 0 76px;display:grid;grid-template-columns:1.05fr .95fr;gap:55px;align-items:center;min-height:620px}.eyebrow{display:inline-flex;align-items:center;gap:9px;color:#5b6257;text-transform:uppercase;letter-spacing:2px;font-size:10px;font-weight:700}.dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 0 5px #19b43e18}
+    h1,h2,h3,p{margin-top:0}h1{font-family:Manrope,sans-serif;font-size:clamp(48px,6.4vw,82px);line-height:.99;letter-spacing:-5px;margin:25px 0 24px;font-weight:800}h1 span{color:var(--green)}.hero-copy{max-width:500px;color:#697066;font-size:16px;line-height:1.8}.hero-actions{display:flex;gap:12px;align-items:center;margin-top:31px}.button.light{background:white;color:var(--ink);border:1px solid var(--line)}.button.light:hover{background:#e9f8ec;border-color:#c9edcf}.micro{display:flex;align-items:center;gap:10px;margin-top:38px;color:#8a9085;font-size:11px}.micro strong{color:#30362d;font-weight:700}
+    .hero-art{height:450px;position:relative;display:grid;place-items:center}.art-glow{position:absolute;width:340px;height:340px;border-radius:50%;background:#dff5e2;filter:blur(1px)}.art-card{position:relative;width:min(100%,420px);height:350px;background:#20251f;border-radius:30px;overflow:hidden;box-shadow:0 35px 75px #18251625;transform:rotate(3deg)}.art-card:before{content:"";position:absolute;inset:0;background:radial-gradient(circle at 72% 25%,#35c85a55,transparent 35%),linear-gradient(135deg,#252d25,#111511)}
+    .art-grid{position:absolute;inset:0;background-image:linear-gradient(#ffffff0b 1px,transparent 1px),linear-gradient(90deg,#ffffff0b 1px,transparent 1px);background-size:28px 28px;mask-image:linear-gradient(90deg,transparent,#000)}
+    .cube{position:absolute;width:150px;height:150px;left:50%;top:48%;transform:translate(-50%,-50%) rotate(-30deg) skew(8deg,8deg);background:linear-gradient(135deg,#6ce77f,#16a837 55%,#087c2a);box-shadow:22px 25px 0 #0d7228,42px 45px 45px #0008;border:1px solid #a0ffac88}
+    .cube:before{content:"";position:absolute;width:100%;height:35px;left:0;top:-35px;transform:skewX(-45deg);transform-origin:bottom;background:#8df49b}.cube:after{content:"";position:absolute;right:-35px;top:-18px;width:35px;height:150px;transform:skewY(-45deg);transform-origin:left;background:#08752a}
+    .art-label{position:absolute;color:white;font-size:10px;letter-spacing:2px;text-transform:uppercase;left:25px;bottom:23px}.art-label b{display:block;font:800 22px Manrope;letter-spacing:-1px;text-transform:none;margin-top:5px}.floating{position:absolute;background:white;border:1px solid var(--line);box-shadow:0 12px 35px #18251612;border-radius:16px;padding:14px 17px;font-size:11px;color:#74796f}.floating strong{display:block;color:var(--ink);font:700 15px Manrope;margin-top:4px}.float-one{top:43px;right:-4px}.float-two{bottom:35px;left:-8px}
+    .ticker{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:20px 0;overflow:hidden;color:#777e72;font-size:10px;letter-spacing:2.5px;text-transform:uppercase}.ticker-inner{display:flex;justify-content:space-around;gap:25px;white-space:nowrap}.ticker b{color:var(--green);font-size:15px}
+    section{padding:100px 0}.section-head{display:flex;justify-content:space-between;align-items:end;gap:25px;margin-bottom:36px}.kicker{font-size:10px;letter-spacing:2px;text-transform:uppercase;color:var(--green);font-weight:800;margin-bottom:13px}.section-head h2{font:800 clamp(32px,4vw,48px)/1.08 Manrope;letter-spacing:-2px;margin:0}.section-head p{max-width:360px;color:var(--muted);line-height:1.7;font-size:13px;margin:0}
+    .filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:22px}.filter{border:1px solid var(--line);background:transparent;color:#687064;padding:9px 15px;border-radius:99px;font-size:11px;cursor:pointer}.filter.active,.filter:hover{background:var(--ink);border-color:var(--ink);color:white}
+    .projects{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}.project{background:var(--paper);border:1px solid var(--line);border-radius:21px;overflow:hidden;transition:.3s}.project:hover{transform:translateY(-6px);box-shadow:0 20px 45px #17231510}.project-visual{height:230px;position:relative;overflow:hidden;background:#e9eee7;display:grid;place-items:center}.project-visual.dark{background:#1c231d}.project-visual.sand{background:#e8e0d2}.project-visual.blue{background:#dce7e8}.project-visual svg{width:78%;height:78%;filter:drop-shadow(0 18px 13px #0002)}.project-info{padding:20px}.project-meta{display:flex;justify-content:space-between;color:#90968b;font-size:10px;text-transform:uppercase;letter-spacing:1px}.project h3{font:700 18px Manrope;letter-spacing:-.5px;margin:12px 0 7px}.project p{font-size:12px;line-height:1.7;color:var(--muted);margin:0}.tag{display:inline-block;margin-top:15px;padding:6px 9px;border-radius:6px;background:#f1f5ef;color:#5b6858;font-size:10px}
+    .about{background:var(--dark);color:white;position:relative;overflow:hidden}.about:after{content:"N";position:absolute;right:3%;top:-130px;font:800 500px Manrope;color:#ffffff06;pointer-events:none}.about-grid{display:grid;grid-template-columns:.8fr 1.2fr;gap:90px;align-items:center;position:relative;z-index:1}.about-mark{width:100%;max-width:330px;aspect-ratio:1;background:#f8faf6;border-radius:30px;display:grid;place-items:center;padding:24px}.about-mark img{width:100%;height:100%;object-fit:contain}.about h2{font:800 clamp(36px,4.5vw,55px)/1.05 Manrope;letter-spacing:-2.5px;margin:12px 0 22px}.about p{color:#b4bcb1;font-size:14px;line-height:1.9;max-width:610px}.values{display:grid;grid-template-columns:repeat(3,1fr);gap:15px;margin-top:30px}.value{border-top:1px solid #ffffff24;padding-top:15px}.value b{display:block;color:white;font:700 14px Manrope;margin-bottom:6px}.value span{font-size:11px;color:#98a295}
+    .process{display:grid;grid-template-columns:repeat(4,1fr);gap:15px}.step{padding:23px;border:1px solid var(--line);border-radius:18px;background:#ffffff80}.step-no{color:var(--green);font:800 12px Manrope}.step h3{font:700 16px Manrope;margin:27px 0 9px}.step p{font-size:12px;line-height:1.7;color:var(--muted);margin:0}
+    .contact{padding:75px 0 90px}.contact-box{background:#e5f6e8;border-radius:28px;padding:55px;display:flex;justify-content:space-between;align-items:center;gap:30px;position:relative;overflow:hidden}.contact-box:after{content:"";position:absolute;width:260px;height:260px;border:1px solid #19b43e30;border-radius:50%;right:20%;top:-160px;box-shadow:0 0 0 30px #19b43e08,0 0 0 60px #19b43e08}.contact-box h2{font:800 clamp(32px,4vw,48px)/1.05 Manrope;letter-spacing:-2px;margin:10px 0}.contact-box p{color:#687b69;font-size:13px;margin:0}.contact-box .button{position:relative;z-index:1;white-space:nowrap}
+    footer{padding:25px 0;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;color:#858b80;font-size:11px}.socials{display:flex;gap:20px}.socials a:hover{color:var(--green)}
+    .reveal{opacity:0;transform:translateY(18px);transition:opacity .65s,transform .65s}.reveal.show{opacity:1;transform:none}
+    @media(max-width:850px){.hero{grid-template-columns:1fr;padding-top:65px;gap:20px}.hero-art{height:390px}.about-grid{grid-template-columns:1fr;gap:35px}.about-mark{max-width:230px}.projects{grid-template-columns:repeat(2,1fr)}.process{grid-template-columns:repeat(2,1fr)}}
+    @media(max-width:600px){.wrap{width:min(100% - 34px,var(--max))}.topbar{height:70px}nav{display:none;position:absolute;top:70px;left:0;right:0;background:var(--bg);padding:22px 25px;z-index:5;border-bottom:1px solid var(--line);flex-direction:column;align-items:flex-start;gap:20px}nav.open{display:flex}.nav-cta{display:none}.menu{display:block}.hero{padding:58px 0 35px;min-height:0}h1{font-size:54px;letter-spacing:-3.5px}.hero-copy{font-size:14px}.hero-art{height:330px}.art-card{height:280px}.art-glow{width:260px;height:260px}.cube{width:112px;height:112px}.cube:after{height:112px}.float-one{right:0;top:12px}.float-two{bottom:14px;left:0}.ticker-inner{justify-content:flex-start}.ticker-inner span{min-width:max-content}section{padding:72px 0}.section-head{display:block}.section-head p{margin-top:15px}.projects{grid-template-columns:1fr}.project-visual{height:245px}.about{padding:72px 0}.about-grid{gap:30px}.values{gap:9px}.value b{font-size:12px}.value span{font-size:10px}.process{grid-template-columns:1fr 1fr;gap:9px}.step{padding:16px}.step h3{margin-top:20px}.contact-box{padding:32px 25px;display:block}.contact-box .button{margin-top:25px}footer{gap:15px;align-items:flex-start;flex-direction:column}.socials{gap:15px}}
+  </style>
+</head>
+<body>
+  <header class="wrap topbar">
+    <a class="brand" href="#anasayfa"><img src="assets/nova-lab-logo.jpg" alt="Nova Lab logo"><span>Nova<em>·Lab</em></span></a>
+    <nav id="nav"><a href="#projeler">Projeler</a><a href="#hakkimda">Hakkımda</a><a href="#surec">Nasıl çalışırım?</a><a href="#iletisim">İletişim</a></nav>
+    <a class="nav-cta" href="#iletisim">Birlikte üretelim <span>↗</span></a>
+    <button class="menu" id="menu" aria-label="Menüyü aç">☰</button>
+  </header>
+
+  <main>
+    <section class="wrap hero" id="anasayfa">
+      <div class="reveal">
+        <div class="eyebrow"><i class="dot"></i> 3D TASARIM · DİJİTAL ÜRETİM · HOBİLER</div>
+        <h1>Fikirleri<br><span>gerçeğe</span><br>dönüştür.</h1>
+        <p class="hero-copy">Merak ettiğim şeyleri tasarlıyor, deniyor ve üretiyorum. 3D tasarım, baskı teknolojileri ve yaratıcı projeler etrafında şekillenen kişisel üretim alanıma hoş geldin.</p>
+        <div class="hero-actions"><a class="button" href="#projeler">Projeleri keşfet <span>↘</span></a><a class="button light" href="#hakkimda">Nova Lab'i tanı</a></div>
+        <div class="micro"><i class="dot"></i><span><strong>Merakla başlar.</strong> Tasarımla şekillenir. Üretimle hayat bulur.</span></div>
+      </div>
+      <div class="hero-art reveal">
+        <div class="art-glow"></div><div class="art-card"><div class="art-grid"></div><div class="cube"></div><div class="art-label">Nova Lab / Creative workshop<b>Design your ideas.</b></div></div>
+        <div class="floating float-one">Şu an odaklandığım<strong>3D Design & Print</strong></div>
+        <div class="floating float-two">Fikirden ürüne<strong>Deneyerek öğren</strong></div>
+      </div>
+    </section>
+
+    <div class="ticker"><div class="wrap ticker-inner"><span>3D MODELLEME</span><b>✳</b><span>FİKİR GELİŞTİRME</span><b>✳</b><span>3D BASKI</span><b>✳</b><span>ELEKTRONİK</span><b>✳</b><span>YARATICI HOBİLER</span></div></div>
+
+    <section class="wrap" id="projeler">
+      <div class="section-head reveal"><div><div class="kicker">Üretim günlüğü / 01</div><h2>Projeler &<br>deneyler.</h2></div><p>Fikir aşamasından son ürüne kadar üzerinde çalıştığım tasarımlar. Bu alanı kendi fotoğrafların ve projelerinle güncelleyebilirsin.</p></div>
+      <div class="filters reveal"><button class="filter active" data-filter="all">Tümü</button><button class="filter" data-filter="3d">3D Tasarım</button><button class="filter" data-filter="baski">3D Baskı</button><button class="filter" data-filter="diger">Diğer Hobiler</button></div>
+      <div class="projects">
+        <article class="project reveal" data-category="3d"><div class="project-visual dark"><svg viewBox="0 0 240 180" fill="none"><path d="M120 18 190 58v76l-70 39-70-39V58l70-40Z" fill="#20B84A"/><path d="m120 18 70 40-70 40-70-40 70-40Z" fill="#72E58A"/><path d="M50 58v76l70 39V98L50 58Z" fill="#15943A"/><path d="m190 58-70 40v75l70-39V58Z" fill="#08772B"/><path d="m84 77 70 40" stroke="#D5FFDC" stroke-width="5" stroke-linecap="round"/></svg></div><div class="project-info"><div class="project-meta"><span>3D MODELLEME</span><span>01 / CONCEPT</span></div><h3>Geometrik obje tasarımı</h3><p>Form, oran ve yüzey detayları üzerine küçük bir modelleme denemesi.</p><span class="tag">Blender / CAD</span></div></article>
+        <article class="project reveal" data-category="baski"><div class="project-visual sand"><svg viewBox="0 0 240 180" fill="none"><path d="M75 48h90l-9 105H84L75 48Z" fill="#D5B58A"/><path d="M70 48h100v14H70z" fill="#B58D5C"/><path d="M88 65v78M104 65v78M120 65v78M136 65v78M152 65v78" stroke="#F4E4CA" stroke-width="3"/><path d="M91 47c0-22 58-22 58 0" stroke="#9B754A" stroke-width="8" stroke-linecap="round"/><path d="M70 48c0-12 100-12 100 0" stroke="#E7CBA5" stroke-width="7"/></svg></div><div class="project-info"><div class="project-meta"><span>3D BASKI</span><span>02 / OBJECT</span></div><h3>Günlük yaşam objeleri</h3><p>İşlevsel, sade ve yaşam alanına uyum sağlayan ürün fikirleri.</p><span class="tag">FDM Printing</span></div></article>
+        <article class="project reveal" data-category="diger"><div class="project-visual blue"><svg viewBox="0 0 240 180" fill="none"><rect x="53" y="31" width="134" height="112" rx="17" fill="#263B3C"/><rect x="61" y="39" width="118" height="96" rx="11" fill="#111D1D"/><circle cx="98" cy="82" r="12" fill="#24C64D"/><circle cx="142" cy="82" r="12" fill="#24C64D"/><path d="M99 108q21 19 42 0" stroke="#24C64D" stroke-width="6" stroke-linecap="round"/><path d="M120 31V17" stroke="#263B3C" stroke-width="6" stroke-linecap="round"/><circle cx="120" cy="13" r="6" fill="#24C64D"/><path d="M88 151h64" stroke="#263B3C" stroke-width="7" stroke-linecap="round"/></svg></div><div class="project-info"><div class="project-meta"><span>ELEKTRONİK / HOBİ</span><span>03 / EXPERIMENT</span></div><h3>Akıllı cihaz fikirleri</h3><p>Donanım, yazılım ve tasarımı bir araya getiren prototip çalışmaları.</p><span class="tag">DIY / Prototipleme</span></div></article>
+      </div>
+    </section>
+
+    <section class="about" id="hakkimda"><div class="wrap about-grid">
+      <div class="about-mark reveal"><img src="assets/nova-lab-logo.jpg" alt="Nova Lab — 3D Tasarım logosu"></div>
+      <div class="reveal"><div class="kicker">Hakkımda / 02</div><h2>Merak ettiğim her şey, yeni bir üretim fikri.</h2><p>Nova Lab benim tasarım, teknoloji ve üretim merakımı bir araya getirdiğim kişisel alanım. Burada yalnızca bitmiş ürünleri değil; denemeleri, öğrenme sürecini ve bazen yeniden başlamayı gerektiren fikirleri de paylaşıyorum.</p><p>Amacım; hayal ettiğim şeyleri dijital ortamda tasarlamak, mümkün olduğunda fiziksel bir ürüne dönüştürmek ve bu yolculuğu paylaşmak.</p>
+      <div class="values"><div class="value"><b>Merak</b><span>Sürekli yeni şeyler keşfet.</span></div><div class="value"><b>Tasarım</b><span>Fikre biçim ve işlev kazandır.</span></div><div class="value"><b>Üretim</b><span>Denemekten vazgeçme.</span></div></div></div>
+    </div></section>
+
+    <section class="wrap" id="surec"><div class="section-head reveal"><div><div class="kicker">Çalışma yaklaşımım / 03</div><h2>Bir fikir nasıl<br>ürüne dönüşür?</h2></div><p>Her proje farklıdır ama genellikle yolculuk aynı merakla başlar.</p></div>
+      <div class="process"><div class="step reveal"><span class="step-no">01 / FİKİR</span><h3>Keşfet & düşün</h3><p>İhtiyacı, fikri veya çözmek istediğim problemi belirlerim.</p></div><div class="step reveal"><span class="step-no">02 / TASARIM</span><h3>Modelle</h3><p>Formu dijital ortamda oluşturur, detayları geliştiririm.</p></div><div class="step reveal"><span class="step-no">03 / PROTOTİP</span><h3>Üret & dene</h3><p>İlk çıktıyı alır, test eder ve eksiklerini görürüm.</p></div><div class="step reveal"><span class="step-no">04 / GELİŞTİR</span><h3>İyileştir</h3><p>Geri bildirimlerle tasarımı son haline yaklaştırırım.</p></div></div>
+    </section>
+
+    <section class="wrap contact" id="iletisim"><div class="contact-box reveal"><div><div class="kicker">İletişim / 04</div><h2>Bir fikrin mi var?</h2><p>Proje, tasarım veya sadece üretim üzerine sohbet etmek için iletişime geç.</p></div><a class="button" href="mailto:yigit-ismet@hotmail.com">Bana ulaş <span>↗</span></a></div></section>
+  </main>
+  <footer class="wrap"><span>© <span id="year"></span> Nova Lab. Tasarla. Üret. Keşfet.</span><div class="socials"><a href="https://www.instagram.com/novalab_tr" aria-label="Instagram">Instagram ↗</a><a href="admin.html">Yönetim ↗</a></div></footer>
+  <script>
+    const menu=document.getElementById('menu'),nav=document.getElementById('nav');
+    menu.addEventListener('click',()=>nav.classList.toggle('open'));
+    nav.querySelectorAll('a').forEach(a=>a.addEventListener('click',()=>nav.classList.remove('open')));
+    document.getElementById('year').textContent=new Date().getFullYear();
+    document.querySelectorAll('.filter').forEach(btn=>btn.addEventListener('click',()=>{
+      document.querySelectorAll('.filter').forEach(b=>b.classList.remove('active'));btn.classList.add('active');
+      document.querySelectorAll('.project').forEach(card=>card.hidden=btn.dataset.filter!=='all'&&card.dataset.category!==btn.dataset.filter);
+    }));
+    const observer=new IntersectionObserver(entries=>entries.forEach(entry=>{if(entry.isIntersecting){entry.target.classList.add('show');observer.unobserve(entry.target)}}),{threshold:.12});
+    document.querySelectorAll('.reveal').forEach(el=>observer.observe(el));
+  </script>
+
+  <!-- Nova Lab dynamic portfolio: published projects are loaded from Supabase when configured. -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase-config.js"></script>
+  <script>
+    (async function loadNovaLabProjects(){
+      const cfg = window.NOVA_SUPABASE || {};
+      if (!cfg.url || !cfg.anonKey || cfg.url.includes("YOUR_") || cfg.anonKey.includes("YOUR_")) return;
+      try {
+        const client = window.supabase.createClient(cfg.url, cfg.anonKey);
+        const { data, error } = await client.from("projects")
+          .select("id,title,description,category,cover_url,created_at")
+          .eq("published", true).order("created_at", {ascending:false});
+        if (error || !data || !data.length) return;
+        const grid = document.querySelector(".projects");
+        if (!grid) return;
+        const categoryNames = { "3d":"3D TASARIM", "baski":"3D BASKI", "diger":"DİĞER HOBİLER" };
+        grid.innerHTML = data.map((p, i) => {
+          const category = ["3d","baski","diger"].includes(p.category) ? p.category : "diger";
+          const safe = (s) => String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+          return `<article class="project reveal show" data-category="${category}">
+            <div class="project-visual"><img src="${safe(p.cover_url)}" alt="${safe(p.title)}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block"></div>
+            <div class="project-info"><div class="project-meta"><span>${categoryNames[category]}</span><span>${String(i+1).padStart(2,"0")} / NOVA LAB</span></div>
+            <h3>${safe(p.title)}</h3><p>${safe(p.description)}</p><span class="tag">Nova Lab Project</span></div></article>`;
+        }).join("");
+        document.querySelectorAll(".filter").forEach(btn => btn.addEventListener("click", () => {
+          document.querySelectorAll(".filter").forEach(b => b.classList.remove("active"));
+          btn.classList.add("active");
+          document.querySelectorAll(".project").forEach(card => card.hidden = btn.dataset.filter !== "all" && card.dataset.category !== btn.dataset.filter);
+        }));
+      } catch (e) { console.warn("Nova Lab projects could not be loaded:", e); }
+    })();
+  </script>
+
+</body>
+</html>
