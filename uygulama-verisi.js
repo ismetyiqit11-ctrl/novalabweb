@@ -24,8 +24,12 @@ window.NOVA_APPS = [
     baslik: "Logonun resmi yeter, çizime çevirir",
     yazi: "Elindeki logo resmini temiz bir SVG çizimine dönüştürür. 3D tasarımına ekler, istediğin ölçüde basarsın.",
     gorseller: [{ src: "assets/site/novasvg-cizim.webp", alt: "Bulanık resimden net SVG çizimine dönüşüm", genis: true }],
-    reklamlar: [],
-    videolar: [],
+    reklamlar: [{ src: "assets/site/tanitim-novasvg.mp4", kapak: "assets/site/tanitim-novasvg.webp" }],
+    videolar: [
+      { ad: "Logoyu çevirme", src: "assets/site/novasvg-kullanim-1.mp4", kapak: "assets/site/novasvg-kullanim-1.webp" },
+      { ad: "Kâğıttaki logo", src: "assets/site/novasvg-kullanim-2.mp4", kapak: "assets/site/novasvg-kullanim-2.webp" },
+      { ad: "Renkli logo ve ölçü", src: "assets/site/novasvg-kullanim-3.mp4", kapak: "assets/site/novasvg-kullanim-3.webp" }
+    ],
     adimlar: [["Resmi seç", "Galerinden logonun resmini aç."], ["Kırp", "Yalnızca logoyu çerçeveye al."], ["Ölçüyü yaz", "Genişliği milimetre olarak gir."], ["SVG kaydet", "Dosyanı sakla ya da paylaş."]],
     ozellikler: [["Tek renk çevirme", "Kabartma ve anahtarlık için sade çizim."], ["Renkli çevirme", "Her renk ayrı katman olur, istemediğini çıkarırsın."], ["Gerçek ölçü", "Logonun genişliğini mm olarak verirsin."], ["Kâğıttan logo", "Fotoğrafını çek, kırp, çizime çevir."], ["İnce ayar", "Yumuşatma ve leke temizleme senin elinde."], ["Resmin sende kalır", "Çevirme telefonunda yapılır."]],
     lisans: "Resmi açıp sonucu görmek ücretsizdir. SVG kaydetmek ve paylaşmak için anahtar gerekir. Bir anahtar bir telefonda çalışır.",
