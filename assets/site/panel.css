@@ -84,7 +84,7 @@ aside .marka{display:flex;align-items:center;gap:12px;padding:0 12px 20px;font-s
 .islem code{flex:1 1 100%;font:600 17px/1.4 Outfit,sans-serif;letter-spacing:.03em;overflow-wrap:anywhere}
 
 /* Lisans */
-.secenekler{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px}
+.secenekler{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
 .secenek{flex-direction:row;align-items:center;gap:10px;min-height:60px;padding:0 12px;border-radius:14px;border:2px solid var(--cizgi);font-weight:600;line-height:1.15;cursor:pointer}
 .secenek:has(:checked){border-color:var(--yesil)}
 .secenek img{width:36px;height:36px;border-radius:8px}
@@ -146,3 +146,4 @@ aside .marka{padding:0}
 .kaydet{background:#fff;z-index:2}
 @media(max-width:560px){.uygulama-sec,.secenekler{grid-template-columns:repeat(2,minmax(0,1fr));display:grid;gap:8px}.uygulama-sec button,.secenek{min-width:0;padding-inline:10px;gap:8px;overflow-wrap:anywhere}}
 @media(max-width:560px){.secenek{position:relative;overflow-wrap:normal;font-size:16px}.secenek input{position:absolute;opacity:0}.secenek:focus-within{outline:3px solid #0f7a22;outline-offset:2px}}
+@media(max-width:360px){.secenekler{grid-template-columns:1fr}}
