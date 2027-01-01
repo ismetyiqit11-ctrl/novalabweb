@@ -2,7 +2,7 @@
 (() => {
   const $ = s => document.querySelector(s);
   const IG = "https://www.instagram.com/novalab_tr";
-  let uygulamalar = window.NOVA_APPS, ig = IG, ilk = true, paket = window.NOVA_PAKET;
+  let uygulamalar = window.NOVA_APPS, ig = IG, ilk = true, paket = window.NOVA_PAKET, wa = "";
   $("#yil").textContent = new Date().getFullYear();
 
   const el = (ad, oz, ...ic) => {
@@ -65,7 +65,13 @@
               a.aylik ? el("div", { class: "fiyat" }, el("span", null, "Aylık anahtar"), el("b", null, tl(a.aylik))) : null,
               a.yillik ? el("div", { class: "fiyat dolu" }, el("span", null, "Yıllık anahtar"), el("b", null, tl(a.yillik))) : null,
               !paket.gizli && paket.uygulamalar.includes(a.id) ? el("a", { class: "fiyat paket", href: ig }, el("span", null, el("strong", null, paket.ad), " ", paket.yazi), el("b", null, tl(paket.yillik), el("small", null, " / yıl"))) : null)
-          : el("div", { class: "dugmeler" }, el("a", { class: "dugme", href: ig }, "Fiyat için yaz")))].filter(Boolean));
+          : el("div", { class: "dugmeler" }, el("a", { class: "dugme", href: ig }, "Fiyat için yaz"))),
+      a.aylik || a.yillik ? el("section", { class: "acik bant", id: "satin-al" }, el("div", { class: "orta satin" }, el("h2", { class: "orta-baslik" }, "Nasıl satın alırım?"),
+        el("ol", null, ...[["Bize yaz", `${a.ad} için aylık mı yıllık mı istediğini söyle.`], ["Ödemeni yap", "Ödeme bilgisini mesajda gönderiyoruz."], ["Anahtarını gir", "Ödemen ulaşınca anahtarını aynı yerden gönderiyoruz. Süre, anahtarı ilk girdiğinde başlar."]]
+          .map(([t, d]) => el("li", null, el("h3", null, t), el("p", null, d)))),
+        el("div", { class: "dugmeler" },
+          wa ? el("a", { class: "dugme", target: "_blank", rel: "noopener", href: `https://wa.me/${wa}?text=` + encodeURIComponent(`Merhaba, ${a.ad} anahtarı almak istiyorum.`) }, "WhatsApp'tan yaz") : null,
+          el("a", { class: "dugme" + (wa ? " cizgili" : ""), href: ig, target: "_blank", rel: "noopener" }, "Instagram'dan yaz")))) : null].filter(Boolean));
     const git = $(".kur-git"); if (git) git.onclick = e => { e.preventDefault(); $("#kurulum").scrollIntoView(); };
     surumOku(a);
     document.querySelectorAll(".ig").forEach(x => (x.href = ig));
@@ -91,6 +97,7 @@
     .then(([s]) => {
       const d = s?.data; if (!d) return;
       if (/^https:\/\//.test(d.instagram || "")) ig = d.instagram;
+      wa = window.novaTel(d.whatsapp);
       if (/^https:\/\//.test(d.logo || "")) $(".marka img").src = d.logo;
       if (d.footer) $("#altyazi").textContent = d.footer;
       uygulamalar = window.novaUygulamalar(d);

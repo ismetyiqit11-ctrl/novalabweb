@@ -227,7 +227,7 @@
       const d = await ayarOku(), site = new DOMParser().parseFromString(await (await fetch("index.html")).text(), "text/html"), gr = {}, al1 = [], giz = []; let logo = d.logo || "";
       for (const [k, yazi, sec, n, tur, grup] of window.NOVA_FIELDS) {
         const e = site.querySelectorAll(sec)[n || 0]; let ilk = "";
-        if (e && tur !== "logo") { const c = e.cloneNode(true); c.querySelectorAll("br").forEach(b => b.replaceWith("\n")); ilk = tur === "email" ? c.getAttribute("href").replace("mailto:", "") : tur === "link" ? c.getAttribute("href") : c.textContent.trim(); }
+        if (e && tur !== "logo") { const c = e.cloneNode(true); c.querySelectorAll("br").forEach(b => b.replaceWith("\n")); ilk = tur === "email" ? c.getAttribute("href").replace("mailto:", "") : tur === "tel" ? "" : tur === "link" ? c.getAttribute("href") : c.textContent.trim(); }
         if (tur === "logo") { const im = el("img", { src: logo || "assets/site/logo.svg", alt: "", style: "width:64px;height:64px;object-fit:contain;background:#07180d;border-radius:14px;padding:8px" }); (gr[grup] ||= []).push(el("div", { class: "satir", style: "align-items:center" }, el("div", { style: "flex:0 0 64px" }, im), dosyaDugmesi("Logoyu değiştir", "image/png,image/webp,image/jpeg", false, async ([f]) => { logo = await resimYukle("site-media", f, 400); im.src = logo; kirlet(); }), dugme("Baştaki logo", () => { logo = ""; im.src = "assets/site/logo.svg"; kirlet(); }))); continue; }
         const kutu = el("textarea", { rows: ilk.length > 70 ? 3 : 1, value: d[k] || ilk, style: ilk.length > 70 ? null : "min-height:48px", oninput: kirlet }); al1.push([k, kutu, ilk]); (gr[grup] ||= []).push(alan(yazi, kutu));
       }
@@ -235,6 +235,7 @@
       const kay = el("button", { class: "ana" }, "Yayınla");
       return [tepe("Site içeriği"), el("form", { class: "kart", onsubmit: e => { e.preventDefault(); mesgul(kay, async () => {
         const ig = al1.find(x => x[0] === "instagram")?.[1].value.trim(); if (ig && !/^https:\/\//.test(ig)) throw new Error("Instagram bağlantısı https:// ile başlamalı.");
+        const wa = al1.find(x => x[0] === "whatsapp")?.[1]; if (wa?.value.trim() && !window.novaTel(wa.value)) { wa.closest("details").open = true; wa.focus(); throw new Error("WhatsApp numarasını 05xx xxx xx xx biçiminde yaz."); }
         await ayarYaz(y => { for (const [k, kutu, ilk] of al1) { const v = kutu.value.replace(/\r/g, "").trim(); if (v && v !== ilk) y[k] = v; else delete y[k]; } for (const [k, c] of giz) if (c.checked) delete y["hide_" + k]; else y["hide_" + k] = true; if (logo) y.logo = logo; else delete y.logo; });
         bildir("Yayınlandı."); }); } }, el("p", { class: "not" }, "Bir alanı boş bırakırsan sitedeki baştaki yazı görünür."), Object.entries(gr).map(([g, x], i) => el("details", { open: !i }, el("summary", null, g), el("div", null, x))), el("div", { class: "kaydet" }, kay))];
     },

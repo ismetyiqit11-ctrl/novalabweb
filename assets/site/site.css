@@ -218,3 +218,12 @@ a.fiyat.paket{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:center;justi
 .kur h3{font-size:23px;margin-bottom:6px}.kur h3::before{content:counter(k) ". ";color:var(--ince)}
 .kur p{color:#d5e5da;max-width:44em}
 .kur ol{margin-top:32px}
+
+[hidden]{display:none!important}
+.satin ol{list-style:none;counter-reset:k;padding:0;margin:32px 0 34px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:28px 36px}
+.satin li{counter-increment:k;border-top:2px solid #b9cbbe;padding-top:18px}
+.satin h3{font-size:23px;margin-bottom:6px}.satin h3::before{content:counter(k) ". ";color:#0f7a22}.mor .satin h3::before{color:#4f46e5}
+.satin p{color:var(--gri)}
+.uygsayfa .satin .dugme:not(.cizgili){background:#0f7a22;color:#fff}.uygsayfa .satin .dugme:not(.cizgili):hover{background:#0b641b}
+.uygsayfa.mor .satin .dugme:not(.cizgili){background:#4f46e5}.uygsayfa.mor .satin .dugme:not(.cizgili):hover{background:#4038c9}
+.uygsayfa .satin .dugme.cizgili{color:var(--murekkep);border-color:#7d9585}.uygsayfa .satin .dugme.cizgili:hover{background:#0a1a1012}
