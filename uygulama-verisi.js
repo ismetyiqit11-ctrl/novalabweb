@@ -40,7 +40,7 @@ window.NOVA_APPS = [
     baslik: "Bu baskıyı kaça satmalısın?",
     yazi: "Filamentten işçiliğe bütün giderleri hesaplar, kârını ekler ve satış fiyatını söyler.",
     gorseller: [{ src: "assets/site/hesaplayici-1.webp", alt: "Bir adedin maliyetini kalem kalem gösteren ekran" }, { src: "assets/site/hesaplayici-2.webp", alt: "Kâr oranı ve fiyat ekranı" }],
-    reklamlar: [{ src: "assets/site/reklam-hesaplayici.mp4", kapak: "assets/site/reklam-hesaplayici.webp" }, { src: "assets/site/tanitim-hesaplayici.mp4", kapak: "assets/site/tanitim-hesaplayici.webp" }],
+    reklamlar: [{ src: "assets/site/reklam-hesaplayici.mp4", kapak: "assets/site/reklam-hesaplayici.webp" }],
     videolar: [
       { ad: "Maliyet ve fiyat", src: "assets/site/hesaplayici-kullanim-1.mp4", kapak: "assets/site/hesaplayici-kullanim-1.webp" },
       { ad: "Teklif hazırlama", src: "assets/site/hesaplayici-kullanim-2.mp4", kapak: "assets/site/hesaplayici-kullanim-2.webp" },
