@@ -92,8 +92,19 @@
   </section>
 
   <section id="iletisim" class="orta bant">
-    <div><h2>Bir fikrin mi var?</h2><p>Ölçüsünü, fotoğrafını ya da sadece aklındakini gönder. Tasarım, baskı ve uygulama için yazabilirsin.</p></div>
-    <div class="dugmeler"><a class="dugme sari ig" href="https://www.instagram.com/novalab_tr">Instagram'dan yaz</a><a class="dugme cizgili eposta" href="mailto:yigit-ismet@hotmail.com">E-posta gönder</a></div>
+    <div class="iletisim-yazi"><h2>Bir fikrin mi var?</h2><p>Ölçüsünü, fotoğrafını ya da sadece aklındakini gönder. Tasarım, baskı ve uygulama için yazabilirsin.</p>
+      <div class="dugmeler"><a class="dugme sari ig" href="https://www.instagram.com/novalab_tr">Instagram'dan yaz</a><a class="dugme cizgili eposta" href="mailto:yigit-ismet@hotmail.com">E-posta gönder</a></div></div>
+    <form id="teklif" novalidate>
+      <h3>Teklif iste</h3>
+      <div class="ikili-alan"><label>Adın<input name="ad" type="text" maxlength="80" autocomplete="name" required></label>
+      <label>Telefon, e-posta veya @instagram<input name="iletisim" type="text" maxlength="120" required></label></div>
+      <label>Ne için yazıyorsun?<select name="konu"><option value="baski">3D baskı</option><option value="tasarim">3D tasarım</option><option value="uygulama">Uygulama</option><option value="diger">Diğer</option></select></label>
+      <label>Anlat<textarea name="mesaj" rows="4" maxlength="2000" placeholder="Ne lazım, ölçüsü ne, kaç adet?" required></textarea></label>
+      <div><label class="foto-sec">Fotoğraf ekle (en fazla 3)<input name="foto" type="file" accept="image/*" multiple></label><div class="onizleme"></div></div>
+      <p class="uyari" role="alert" hidden></p>
+      <button class="dugme">Gönder</button>
+      <p class="kucuk-not">Bilgilerini yalnızca sana dönmek için kullanırız.</p>
+    </form>
   </section>
 </main>
 
@@ -106,6 +117,7 @@
 
 <script src="supabase-config.js"></script>
 <script src="site-content.js"></script>
+<script src="uygulama-verisi.js"></script>
 <script src="assets/site/site.js"></script>
 </body>
 </html>

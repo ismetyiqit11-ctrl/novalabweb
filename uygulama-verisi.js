@@ -17,7 +17,7 @@ window.NOVA_APPS = [
     adimlar: [["Şekli seç", "Hazır bir şekil ekle ya da kendin çiz."], ["Ölçüsünü yaz", "En, boy ve yüksekliği milimetre olarak gir."], ["Şekil ver", "Köşeleri yuvarla, içini boşalt, delik aç."], ["STL al", "Kaydet, dilimleyicide aç ve bas."]],
     ozellikler: [["Hazır şekil ve çizim", "Çizgi, daire, yay ve eğriyle kendi parçanı çizersin."], ["Delik ve vida yuvası", "M3'ten M16'ya hazır ölçüler, havşa başı dahil."], ["Yazı ve logo", "Kabartma ya da oyma olarak yüzeye yerleşir."], ["Ölçü alma", "Mesafe, çap ve açıyı modelin üstünde görürsün."], ["Kamerayla tarama", "Düz ya da hacimli parçayı telefonunla modele çevirirsin."], ["SVG ve STL", "Hazır dosyanı eklersin, parçanı STL olarak alırsın."]],
     lisans: "Çizim, tarama ve ölçme ücretsizdir. STL almak ve projeyi dosyaya kaydetmek için anahtar gerekir. Bir anahtar bir telefonda çalışır.",
-    aylik: "", yillik: ""
+    aylik: "249", yillik: "999"
   },
   {
     id: "novasvg", ad: "NovaSVG", ikon: "assets/site/novasvg.svg",
@@ -33,7 +33,7 @@ window.NOVA_APPS = [
     adimlar: [["Resmi seç", "Galerinden logonun resmini aç."], ["Kırp", "Yalnızca logoyu çerçeveye al."], ["Ölçüyü yaz", "Genişliği milimetre olarak gir."], ["SVG kaydet", "Dosyanı sakla ya da paylaş."]],
     ozellikler: [["Tek renk çevirme", "Kabartma ve anahtarlık için sade çizim."], ["Renkli çevirme", "Her renk ayrı katman olur, istemediğini çıkarırsın."], ["Gerçek ölçü", "Logonun genişliğini mm olarak verirsin."], ["Kâğıttan logo", "Fotoğrafını çek, kırp, çizime çevir."], ["İnce ayar", "Yumuşatma ve leke temizleme senin elinde."], ["Resmin sende kalır", "Çevirme telefonunda yapılır."]],
     lisans: "Resmi açıp sonucu görmek ücretsizdir. SVG kaydetmek ve paylaşmak için anahtar gerekir. Bir anahtar bir telefonda çalışır.",
-    aylik: "", yillik: ""
+    aylik: "99", yillik: "399"
   },
   {
     id: "nova-hesaplayici", ad: "Nova Hesaplayıcı", ikon: "assets/site/hesaplayici.svg",
@@ -49,7 +49,7 @@ window.NOVA_APPS = [
     adimlar: [["Gramı ve süreyi gir", "İkisini de dilimleyici programından al."], ["Maliyeti gör", "Her kalem ayrı bir katman olarak görünür."], ["Kârını seç", "Hazır oranlardan seç ya da kendin yaz."], ["Teklifi gönder", "Logolu teklifi müşterine ilet."]],
     ozellikler: [["Gerçek maliyet", "Filament, elektrik, yıpranma, fire, işçilik ve paket."], ["Kâr ve indirim", "Oranı değiştir, fiyat anında güncellenir."], ["Logolu teklif", "Görsel olarak hazırlanır, WhatsApp'tan gider."], ["İş takibi", "Tekliften teslimata kadar her işin durumu."], ["Filament stoğu", "Elinde kaç gram kaldığını görürsün."], ["Özet", "İşlerinin toplamı tek ekranda."]],
     lisans: "Hesaplama ücretsizdir. Kaydetmek ve teklif paylaşmak için anahtar gerekir. Bir anahtar bir telefonda çalışır.",
-    aylik: "", yillik: ""
+    aylik: "129", yillik: "499"
   },
   {
     id: "mypos", ad: "MyPOS", ikon: "assets/site/mypos.png", mor: true,
@@ -68,3 +68,12 @@ window.NOVA_APPS = [
     aylik: "249", yillik: "999"
   }
 ];
+
+// Üç Nova uygulamasını birlikte satan paket. Panelden değişir (site_settings.data.paket).
+window.NOVA_PAKET = { ad: "Nova Paket", yillik: "1.499", yazi: "NovaCAD, NovaSVG ve Nova Hesaplayıcı bir arada.", uygulamalar: ["novacad", "novasvg", "nova-hesaplayici"] };
+
+// Panelde kaydedilenleri hazır içerikle birleştirir; panelden eklenen yeni uygulamalar sona gelir.
+window.novaUygulamalar = (data, gizliler) => {
+  const k = data?.apps || {}, var_ = new Set(window.NOVA_APPS.map(a => a.id));
+  return [...window.NOVA_APPS.map(a => ({ ...a, ...k[a.id] })), ...Object.values(k).filter(a => a.id && a.ad && !var_.has(a.id)).map(a => ({ ...a, yeni: true }))].filter(a => gizliler || !a.gizli);
+};

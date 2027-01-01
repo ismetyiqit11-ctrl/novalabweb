@@ -2,13 +2,13 @@
 (() => {
   const $ = s => document.querySelector(s);
   const IG = "https://www.instagram.com/novalab_tr";
-  let uygulamalar = window.NOVA_APPS, ig = IG, ilk = true;
+  let uygulamalar = window.NOVA_APPS, ig = IG, ilk = true, paket = window.NOVA_PAKET;
   $("#yil").textContent = new Date().getFullYear();
 
   const el = (ad, oz, ...ic) => {
     const e = document.createElement(ad);
     for (const [k, v] of Object.entries(oz || {})) if (v != null && v !== false) e.setAttribute(k, v === true ? "" : v);
-    e.append(...ic.filter(x => x != null));
+    e.append(...ic.filter(x => x != null && x !== false));
     return e;
   };
   const tl = v => (/^[\d.,]+$/.test(v) ? v + " TL" : v);
@@ -58,7 +58,8 @@
         a.aylik || a.yillik
           ? el("div", { class: "fiyatlar" },
               a.aylik ? el("div", { class: "fiyat" }, el("span", null, "Aylık anahtar"), el("b", null, tl(a.aylik))) : null,
-              a.yillik ? el("div", { class: "fiyat dolu" }, el("span", null, "Yıllık anahtar"), el("b", null, tl(a.yillik))) : null)
+              a.yillik ? el("div", { class: "fiyat dolu" }, el("span", null, "Yıllık anahtar"), el("b", null, tl(a.yillik))) : null,
+              !paket.gizli && paket.uygulamalar.includes(a.id) ? el("a", { class: "fiyat paket", href: ig }, el("span", null, el("strong", null, paket.ad), " ", paket.yazi), el("b", null, tl(paket.yillik), el("small", null, " / yıl"))) : null)
           : el("div", { class: "dugmeler" }, el("a", { class: "dugme", href: ig }, "Fiyat için yaz"))));
     document.querySelectorAll(".ig").forEach(x => (x.href = ig));
     if (!ilk) { scrollTo({ top: 0, behavior: "instant" }); baslik.focus({ preventScroll: true }); }
@@ -76,8 +77,8 @@
       if (/^https:\/\//.test(d.instagram || "")) ig = d.instagram;
       if (/^https:\/\//.test(d.logo || "")) $(".marka img").src = d.logo;
       if (d.footer) $("#altyazi").textContent = d.footer;
-      const p = d.apps || {};
-      uygulamalar = uygulamalar.map(u => ({ ...u, ...p[u.id] })).filter(u => !u.gizli);
+      uygulamalar = window.novaUygulamalar(d);
+      paket = { ...paket, ...d.paket };
       if (uygulamalar.length) { ilk = true; ciz(); }
     }).catch(() => {});
 })();
