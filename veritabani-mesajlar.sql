@@ -52,6 +52,7 @@ language sql stable security definer set search_path to '' as $$
     and exists (select 1 from public.messages m where m.id::text = split_part(p,'/',1) and m.created_at > now() - interval '10 minutes')
     and (select count(*) from storage.objects o where o.bucket_id = 'message-images' and o.name like split_part(p,'/',1) || '/%') < 3
 $$;
+grant execute on function private.message_upload_ok(text) to anon, authenticated;
 create policy "visitor add message images" on storage.objects for insert to anon, authenticated
   with check (bucket_id = 'message-images' and private.message_upload_ok(name));
 create policy "admin manage message images" on storage.objects for all to authenticated
