@@ -102,13 +102,21 @@
     const s = $(".sayi"); s.textContent = count || ""; s.hidden = !!error || !count; return error ? null : count || 0;
   }
 
+  /* Nova Panel uygulaması (1.1 ve sonrası): telefon bildirimleri */
+  const tel = typeof window.NovaTelefon?.kod === "function" ? window.NovaTelefon : null;
+  const telDurum = () => { try { return JSON.parse(tel.durum()); } catch { return {}; } };
+  const bildirimKur = async () => { if (tel) tel.kayitli(await al(db.rpc("panel_device_add", { p_token: tel.kod(), p_name: tel.model() }))); };
+  if (tel) $('#menu a[href="#bildirim"]').hidden = false;
+
   const SAYFA = {
     /* ---------- Genel bakış ---------- */
     async genel() {
       const [lis, proje, mesaj] = await Promise.all([al(db.from("licenses").select("*")), al(db.from("projects").select("id,published")), mesajSayisi()]);
       const say = d => lis.filter(l => durum(l) === d).length, bit = lis.filter(l => durum(l) === "bitiyor").sort((a, b) => new Date(a.expires_at) - new Date(b.expires_at));
       const kutu = (n, y, h, dik) => el("a", { href: h, class: dik && "dikkat" }, el("b", null, String(n)), y);
+      const bd = tel && telDurum(), eksik = bd && (!bd.izin || !bd.pil);
       return [tepe("Genel bakış"),
+        eksik && el("section", { class: "kart" }, el("h2", null, "Mesaj bildirimlerini aç"), el("p", { class: "not" }, bd.izin ? "Telefon bildirimleri geciktirebilir. Bir ayar daha gerekiyor." : "Yeni mesaj gelince telefonun haber versin."), el("div", null, el("a", { class: "ana", href: "#bildirim" }, "Ayarla"))),
         el("div", { class: "ozet" }, mesaj != null && kutu(mesaj, "yeni mesaj", "#mesajlar", mesaj > 0), kutu(say("aktif") + say("bitiyor"), "aktif lisans", "#lisanslar"), kutu(say("bekliyor"), "anahtar girilmeyi bekliyor", "#lisanslar"), kutu(proje.filter(p => p.published).length, "yayındaki proje", "#projeler")),
         el("section", { class: "kart" }, el("h2", null, "Süresi bitmek üzere"), bit.length ? el("ul", { class: "liste" }, bit.map(l => satir(l))) : el("p", { class: "not" }, "Önümüzdeki 7 günde biten lisans yok.")),
         el("section", { class: "kart" }, el("h2", null, "Hızlı işlemler"), el("div", { class: "dugmeler" }, el("a", { class: "ana", href: "#lisanslar" }, "Anahtar üret"), el("a", { class: "ikincil", href: "#projeler/yeni" }, "Proje ekle"), el("a", { class: "ikincil", href: "#uygulamalar" }, "Uygulama fiyatlarını değiştir")))];
@@ -240,6 +248,23 @@
         bildir("Yayınlandı."); }); } }, el("p", { class: "not" }, "Bir alanı boş bırakırsan sitedeki baştaki yazı görünür."), Object.entries(gr).map(([g, x], i) => el("details", { open: !i }, el("summary", null, g), el("div", null, x))), el("div", { class: "kaydet" }, kay))];
     },
 
+    /* ---------- Telefon bildirimleri ---------- */
+    async bildirim() {
+      if (!tel) return [tepe("Bildirimler"), el("section", { class: "kart" }, el("p", null, "Mesaj bildirimleri Nova Panel uygulamasında açılır."))];
+      let hata = ""; try { await bildirimKur(); } catch (e) { hata = hataYazi(e); }
+      const satirlar = el("ul", { class: "liste" }), dur = (ad, aciklama, ok, yazi, is) => el("li", null, el("div", { class: "kim" }, el("div", null, el("b", null, ad), el("span", null, aciklama))), el("div", { class: "durum" }, el("span", { class: "etiket " + (ok ? "iyi" : "kotu") }, ok ? "Tamam" : "Gerekli")), el("div", { class: "dugmeler" }, ok ? null : dugme(yazi, is, "ana kucuk")));
+      let once = "";
+      const ciz = () => {
+        const d = telDurum(), imza = JSON.stringify(d); if (imza === once) return; once = imza;
+        const dk = d.son ? Math.max(0, Math.round((Date.now() - d.son) / 6e4)) : null;
+        satirlar.replaceChildren(dur("Bildirim izni", "Uygulama bildirim gösterebilsin.", d.izin, "İzin ver", () => tel.izinAc()), dur("Pil kısıtlaması", "Telefon uykudayken de mesajlara bakabilsin.", d.pil, "Kısıtlamayı kaldır", () => tel.pilAc()),
+          dur("Sunucu bağlantısı", hata || (dk == null ? "Henüz kontrol edilmedi. Aşağıdan dene." : d.sonuc === "ag" ? "Son denemede internete ulaşılamadı." : "Son kontrol: " + (dk ? dk + " dakika önce" : "az önce")), !hata && d.sonuc === "tamam", "Şimdi dene", () => tel.dene()));
+      };
+      ciz(); const z = setInterval(() => satirlar.isConnected ? ciz() : clearInterval(z), 1000);
+      return [tepe("Bildirimler"), el("section", { class: "kart" }, satirlar, el("div", { class: "dugmeler" }, dugme("Deneme bildirimi gönder", () => tel.dene(), "ana"))),
+        el("section", { class: "kart" }, el("h2", null, "Ne zaman gelir?"), el("p", null, "Uygulama birkaç dakikada bir mesajlara bakar. Telefon uzun süre kullanılmadıysa bildirim 10-15 dakika gecikebilir."))];
+    },
+
     /* ---------- Şifre ---------- */
     async sifre() {
       const { data } = await db.auth.getUser(), eposta = data.user?.email || "";
@@ -257,6 +282,7 @@
           const r = await db.auth.updateUser({ password: yeni.value });
           if (r.error) return de(/weak|pwned|leaked/i.test(r.error.message) ? "Bu şifre kolay tahmin edilir, başka bir şifre seç." : hataYazi(r.error), yeni);
           const c = await db.auth.signOut({ scope: "others" });
+          await db.rpc("panel_devices_clear", { p_keep: tel ? tel.kod() : "" });
           form.reset(); bildir(c.error ? "Şifren değişti." : "Şifren değişti. Diğer cihazlarda yeniden girmen gerekecek.");
         }); } },
         el("input", { type: "email", value: eposta, autocomplete: "username", readonly: true, hidden: true }),
@@ -304,9 +330,9 @@
 
   /* Oturum */
   let icerde = null;
-  const goster = o => { if (!!o === icerde) return; icerde = !!o; $("#giris").hidden = icerde; $("#panel").hidden = !icerde; if (icerde) { mesajSayisi(); git(true); } else { kirli = false; sayfa.replaceChildren(); } };
+  const goster = o => { if (!!o === icerde) return; icerde = !!o; $("#giris").hidden = icerde; $("#panel").hidden = !icerde; if (icerde) { bildirimKur().catch(e => console.warn(e)); mesajSayisi(); git(true); } else { kirli = false; sayfa.replaceChildren(); } };
   $("#giris form").onsubmit = e => { e.preventDefault(); const h = $("#giris .hata"); h.hidden = true; mesgul($("#giris .ana"), async () => { const { error } = await db.auth.signInWithPassword({ email: $("#eposta").value.trim(), password: $("#sifre").value }); if (error) { h.textContent = /invalid login/i.test(error.message) ? "E-posta veya şifre yanlış." : hataYazi(error); h.hidden = false; } else $("#sifre").value = ""; }); };
-  $("#cikis").onclick = () => db.auth.signOut();
+  $("#cikis").onclick = async () => { if (tel) { await db.rpc("panel_device_remove", { p_token: tel.kod() }); tel.kayitSil(); } db.auth.signOut(); };
   db.auth.onAuthStateChange((_, o) => setTimeout(() => goster(o)));
   db.auth.getSession().then(({ data }) => goster(data.session));
 })();
