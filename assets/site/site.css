@@ -166,6 +166,8 @@ dialog p{white-space:pre-line;color:var(--gri)}
 .oynat:focus-visible{outline-offset:-6px;border-radius:28px}
 .tanit-gorsel .video{flex-basis:370px}
 .tanit-gorsel .cerceve{box-shadow:0 0 0 1px #ffffff1f,0 30px 80px #0008}
+.tanit-gorsel.ikili .video{flex:1 1 0;max-width:290px;margin:0}
+.tanit-gorsel.ikili .video+.video{margin-top:56px}
 .videolar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px 24px;width:100%}
 .videolar .video{width:100%;max-width:340px}
 .ozellikler{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:32px 40px;margin-top:36px}
@@ -181,7 +183,7 @@ dialog p{white-space:pre-line;color:var(--gri)}
 .fiyat.dolu{background:var(--vurgu);color:var(--vurgu-yazi);border-color:var(--vurgu)}
 .uygsayfa .alt{border-color:#ffffff24;color:var(--soluk)}
 
-@media(max-width:700px){.videolar{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 12px;grid-auto-flow:dense}.videolar .oynuyor{grid-column:1/-1}.videolar .cerceve{border-radius:20px}.videolar .oynat::before{width:60px;height:60px}.videolar figcaption{font-size:16px;line-height:1.3;margin-top:8px}}
+@media(max-width:700px){.tanit-gorsel.ikili{flex-wrap:wrap;gap:12px;align-items:flex-start}.tanit-gorsel.ikili .video,.tanit-gorsel.ikili .video+.video{flex:1 1 40%;margin:0}.tanit-gorsel.ikili .oynuyor{flex-basis:100%!important;max-width:380px;margin-inline:auto!important}.ikili .oynat::before{width:64px;height:64px}.ikili .cerceve{border-radius:22px}.videolar{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 12px;grid-auto-flow:dense}.videolar .oynuyor{grid-column:1/-1}.videolar .cerceve{border-radius:20px}.videolar .oynat::before{width:60px;height:60px}.videolar figcaption{font-size:16px;line-height:1.3;margin-top:8px}}
 @media(max-width:860px){.sekmeler{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:359px){.sekmeler a{font-size:15px;gap:8px;padding-inline:10px}.sekmeler img{width:32px;height:32px}}
 @media(max-width:760px){.proje,.proje.yarim{grid-column:1/-1}}

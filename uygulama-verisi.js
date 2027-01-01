@@ -5,7 +5,7 @@ window.NOVA_APPS = [
     baslik: "Parçanı telefonda çiz, yazıcıda bas",
     yazi: "3D yazıcı için parça tasarlama uygulaması. Bilgisayar başına geçmeden çizer, 3D görür ve STL alırsın.",
     gorseller: [{ src: "assets/site/novacad-cizim.webp", alt: "60 mm ölçülü köşebent parçası", genis: true }],
-    reklam: { src: "assets/site/reklam-novacad.mp4", kapak: "assets/site/reklam-novacad.webp" },
+    reklamlar: [{ src: "assets/site/reklam-novacad.mp4", kapak: "assets/site/reklam-novacad.webp" }, { src: "assets/site/tanitim-novacad.mp4", kapak: "assets/site/tanitim-novacad.webp" }],
     videolar: [
       { ad: "Kalemlik yapımı", src: "assets/site/novacad-kullanim-1.mp4", kapak: "assets/site/novacad-kullanim-1.webp" },
       { ad: "Delik ve vida yuvası", src: "assets/site/novacad-kullanim-2.mp4", kapak: "assets/site/novacad-kullanim-2.webp" },
@@ -24,7 +24,7 @@ window.NOVA_APPS = [
     baslik: "Logonun resmi yeter, çizime çevirir",
     yazi: "Elindeki logo resmini temiz bir SVG çizimine dönüştürür. 3D tasarımına ekler, istediğin ölçüde basarsın.",
     gorseller: [{ src: "assets/site/novasvg-cizim.webp", alt: "Bulanık resimden net SVG çizimine dönüşüm", genis: true }],
-    reklam: null,
+    reklamlar: [],
     videolar: [],
     adimlar: [["Resmi seç", "Galerinden logonun resmini aç."], ["Kırp", "Yalnızca logoyu çerçeveye al."], ["Ölçüyü yaz", "Genişliği milimetre olarak gir."], ["SVG kaydet", "Dosyanı sakla ya da paylaş."]],
     ozellikler: [["Tek renk çevirme", "Kabartma ve anahtarlık için sade çizim."], ["Renkli çevirme", "Her renk ayrı katman olur, istemediğini çıkarırsın."], ["Gerçek ölçü", "Logonun genişliğini mm olarak verirsin."], ["Kâğıttan logo", "Fotoğrafını çek, kırp, çizime çevir."], ["İnce ayar", "Yumuşatma ve leke temizleme senin elinde."], ["Resmin sende kalır", "Çevirme telefonunda yapılır."]],
@@ -36,8 +36,12 @@ window.NOVA_APPS = [
     baslik: "Bu baskıyı kaça satmalısın?",
     yazi: "Filamentten işçiliğe bütün giderleri hesaplar, kârını ekler ve satış fiyatını söyler.",
     gorseller: [{ src: "assets/site/hesaplayici-1.webp", alt: "Bir adedin maliyetini kalem kalem gösteren ekran" }, { src: "assets/site/hesaplayici-2.webp", alt: "Kâr oranı ve fiyat ekranı" }],
-    reklam: { src: "assets/site/reklam-hesaplayici.mp4", kapak: "assets/site/reklam-hesaplayici.webp" },
-    videolar: [{ ad: "Adım adım kullanım", src: "assets/site/video-hesaplayici.mp4", kapak: "assets/site/video-hesaplayici.webp" }],
+    reklamlar: [{ src: "assets/site/reklam-hesaplayici.mp4", kapak: "assets/site/reklam-hesaplayici.webp" }, { src: "assets/site/tanitim-hesaplayici.mp4", kapak: "assets/site/tanitim-hesaplayici.webp" }],
+    videolar: [
+      { ad: "Maliyet ve fiyat", src: "assets/site/hesaplayici-kullanim-1.mp4", kapak: "assets/site/hesaplayici-kullanim-1.webp" },
+      { ad: "Teklif hazırlama", src: "assets/site/hesaplayici-kullanim-2.mp4", kapak: "assets/site/hesaplayici-kullanim-2.webp" },
+      { ad: "İş, stok ve kazanç", src: "assets/site/hesaplayici-kullanim-3.mp4", kapak: "assets/site/hesaplayici-kullanim-3.webp" }
+    ],
     adimlar: [["Gramı ve süreyi gir", "İkisini de dilimleyici programından al."], ["Maliyeti gör", "Her kalem ayrı bir katman olarak görünür."], ["Kârını seç", "Hazır oranlardan seç ya da kendin yaz."], ["Teklifi gönder", "Logolu teklifi müşterine ilet."]],
     ozellikler: [["Gerçek maliyet", "Filament, elektrik, yıpranma, fire, işçilik ve paket."], ["Kâr ve indirim", "Oranı değiştir, fiyat anında güncellenir."], ["Logolu teklif", "Görsel olarak hazırlanır, WhatsApp'tan gider."], ["İş takibi", "Tekliften teslimata kadar her işin durumu."], ["Filament stoğu", "Elinde kaç gram kaldığını görürsün."], ["Özet", "İşlerinin toplamı tek ekranda."]],
     lisans: "Hesaplama ücretsizdir. Kaydetmek ve teklif paylaşmak için anahtar gerekir. Bir anahtar bir telefonda çalışır.",
@@ -48,7 +52,7 @@ window.NOVA_APPS = [
     baslik: "Veresiye defterin artık cebinde",
     yazi: "Müşteri borçlarını, tahsilatı, ürünleri ve stoğu telefondan ve bilgisayardan takip edersin.",
     gorseller: [{ src: "assets/site/mypos-1.webp", alt: "Örnek müşteri listesi ve borçları" }, { src: "assets/site/mypos-2.webp", alt: "Bir müşterinin borcu ve hareketleri" }],
-    reklam: { src: "assets/site/reklam-mypos.mp4", kapak: "assets/site/reklam-mypos.webp" },
+    reklamlar: [{ src: "assets/site/reklam-mypos.mp4", kapak: "assets/site/reklam-mypos.webp" }],
     videolar: [
       { ad: "Başlangıç ve müşteri ekleme", src: "assets/site/mypos-kullanim-1.mp4", kapak: "assets/site/mypos-kullanim-1.webp" },
       { ad: "Satış, borç ve ödeme", src: "assets/site/mypos-kullanim-2.mp4", kapak: "assets/site/mypos-kullanim-2.webp" },

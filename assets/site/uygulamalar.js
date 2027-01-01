@@ -45,7 +45,7 @@
       el("section", { class: "orta tanit" },
         el("div", { class: "tanit-yazi" }, el("p", { class: "ad" }, a.ad), baslik, el("p", null, a.yazi),
           el("div", { class: "dugmeler" }, el("a", { class: "dugme", href: ig }, "Uygulamayı iste"), kullan)),
-        el("div", { class: "tanit-gorsel" }, ...(a.reklam ? [oynatici(a.reklam, a.ad + " tanıtım", "")] : gorseller))),
+        el("div", { class: "tanit-gorsel" + (a.reklamlar?.length > 1 ? " ikili" : "") }, ...(a.reklamlar?.length ? a.reklamlar.map((r, i) => oynatici(r, `${a.ad} reklam ${i + 1}`, "")) : gorseller))),
       el("section", { class: "kullan", id: "kullanim" }, el("div", { class: "orta" },
         el("div", { class: "kullan-yazi" + (videolar.length === 1 ? "" : " tam") }, el("h2", { class: "orta-baslik" }, "Nasıl kullanılır?"),
           el("ol", { class: "basamak" }, ...a.adimlar.map(([t, d], i) =>
