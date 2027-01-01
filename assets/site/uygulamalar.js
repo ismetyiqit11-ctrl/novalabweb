@@ -1,0 +1,70 @@
+// Uygulama sayfaları: uygulama-verisi.js içeriğini, panelden kaydedilenlerle birleştirip çizer.
+(() => {
+  const $ = s => document.querySelector(s);
+  const IG = "https://www.instagram.com/novalab_tr";
+  let uygulamalar = window.NOVA_APPS, ig = IG, ilk = true;
+  $("#yil").textContent = new Date().getFullYear();
+
+  const el = (ad, oz, ...ic) => {
+    const e = document.createElement(ad);
+    for (const [k, v] of Object.entries(oz || {})) if (v != null && v !== false) e.setAttribute(k, v === true ? "" : v);
+    e.append(...ic.filter(x => x != null));
+    return e;
+  };
+  const tl = v => (/^[\d.,]+$/.test(v) ? v + " TL" : v);
+
+  function ciz() {
+    const a = uygulamalar.find(x => "#" + x.id === location.hash) || uygulamalar[0];
+    document.body.classList.toggle("mor", !!a.mor);
+    document.title = a.ad + " | Nova Lab";
+    $("meta[name=theme-color]").content = a.mor ? "#17143f" : "#07180d";
+    $(".sekmeler").replaceChildren(...uygulamalar.map(u =>
+      el("a", { href: "#" + u.id, "aria-current": u === a ? "page" : null }, el("img", { src: u.ikon, alt: "", width: 40, height: 40 }), u.ad)));
+
+    const kullan = el("a", { class: "dugme cizgili", href: "#" + a.id }, "Nasıl kullanılır?");
+    kullan.onclick = e => { e.preventDefault(); $("#kullanim").scrollIntoView(); };
+    const baslik = el("h1", { tabindex: -1 }, a.baslik);
+    const gorseller = a.gorseller.map((g, i) => el("img", { class: g.genis ? "genis" : "dar", src: g.src, alt: g.alt, ...(i ? {} : { fetchpriority: "high" }) }));
+    const video = a.video && el("figure", { class: "video" },
+      el("video", { src: a.video.src, poster: a.video.kapak, controls: true, playsinline: true, preload: "none", "aria-label": a.ad + " kullanım videosu" }));
+
+    $("#icerik").replaceChildren(
+      el("section", { class: "orta tanit" },
+        el("div", { class: "tanit-yazi" }, el("p", { class: "ad" }, a.ad), baslik, el("p", null, a.yazi),
+          el("div", { class: "dugmeler" }, el("a", { class: "dugme", href: ig }, "Uygulamayı iste"), kullan)),
+        el("div", { class: "tanit-gorsel" }, ...gorseller)),
+      el("section", { class: "kullan", id: "kullanim" }, el("div", { class: "orta" },
+        el("div", { class: "kullan-yazi" }, el("h2", { class: "orta-baslik" }, "Nasıl kullanılır?"),
+          el("ol", { class: "basamak" }, ...a.adimlar.map(([t, d], i) =>
+            el("li", null, el("span", { "aria-hidden": "true" }, String(i + 1)), el("div", null, el("h3", null, t), el("p", null, d)))))),
+        video)),
+      el("section", { class: "acik bant" }, el("div", { class: "orta" }, el("h2", { class: "orta-baslik" }, "Neler yapar?"),
+        el("div", { class: "ozellikler" }, ...a.ozellikler.map(([t, d]) => el("div", null, el("h3", null, t), el("p", null, d)))))),
+      el("section", { class: "orta lisans" },
+        el("div", null, el("h2", { class: "orta-baslik" }, "Önce dene, sonra anahtarını al"), el("p", null, a.lisans)),
+        a.aylik || a.yillik
+          ? el("div", { class: "fiyatlar" },
+              a.aylik ? el("div", { class: "fiyat" }, el("span", null, "Aylık anahtar"), el("b", null, tl(a.aylik))) : null,
+              a.yillik ? el("div", { class: "fiyat dolu" }, el("span", null, "Yıllık anahtar"), el("b", null, tl(a.yillik))) : null)
+          : el("div", { class: "dugmeler" }, el("a", { class: "dugme", href: ig }, "Fiyat için yaz"))));
+    document.querySelectorAll(".ig").forEach(x => (x.href = ig));
+    if (!ilk) { scrollTo({ top: 0, behavior: "instant" }); baslik.focus({ preventScroll: true }); }
+    ilk = false;
+  }
+
+  ciz();
+  addEventListener("hashchange", ciz);
+
+  const c = window.NOVA_SUPABASE || {};
+  fetch(c.url + "/rest/v1/site_settings?select=data&id=eq.1", { headers: { apikey: c.anonKey } })
+    .then(r => (r.ok ? r.json() : []))
+    .then(([s]) => {
+      const d = s?.data; if (!d) return;
+      if (/^https:\/\//.test(d.instagram || "")) ig = d.instagram;
+      if (/^https:\/\//.test(d.logo || "")) $(".marka img").src = d.logo;
+      if (d.footer) $("#altyazi").textContent = d.footer;
+      const p = d.apps || {};
+      uygulamalar = uygulamalar.map(u => ({ ...u, ...p[u.id] })).filter(u => !u.gizli);
+      if (uygulamalar.length) { ilk = true; ciz(); }
+    }).catch(() => {});
+})();

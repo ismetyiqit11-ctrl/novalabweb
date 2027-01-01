@@ -1,0 +1,47 @@
+// Uygulama sayfalarının içeriği. Panelde kaydedilen değerler (site_settings.data.apps) bunların üzerine yazılır.
+window.NOVA_APPS = [
+  {
+    id: "novacad", ad: "NovaCAD", ikon: "assets/site/novacad.svg",
+    baslik: "Parçanı telefonda çiz, yazıcıda bas",
+    yazi: "3D yazıcı için parça tasarlama uygulaması. Bilgisayar başına geçmeden çizer, 3D görür ve STL alırsın.",
+    gorseller: [{ src: "assets/site/novacad-cizim.webp", alt: "60 mm ölçülü köşebent parçası", genis: true }],
+    video: null,
+    adimlar: [["Şekli çiz", "Tablada parçanın şeklini oluştur."], ["Ölçüyü yaz", "Kenarları milimetre olarak ayarla."], ["3D gör", "Parçayı çevirerek her yanını kontrol et."], ["STL al", "Dosyanı kaydet, dilimleyicide aç ve bas."]],
+    ozellikler: [["Telefonda çizim", "Tabla Bambu Lab A1 ölçüsünde, 256 × 256 mm."], ["3D önizleme", "Parçayı basmadan önce görürsün."], ["Yazı ekleme", "Türkçe karakterli yazıları şekle çevirir."], ["Kamerayla tarama", "Elindeki parçayı çekip tablaya aktarırsın."], ["STL kaydetme ve paylaşma", "Dosyan dilimleyici programında açılır."], ["Proje saklama", "Çizimin uygulamada durur, kaldığın yerden sürer."]],
+    lisans: "Çizim, tarama ve ölçme ücretsizdir. STL almak ve projeyi dosyaya kaydetmek için anahtar gerekir. Bir anahtar bir telefonda çalışır.",
+    aylik: "", yillik: ""
+  },
+  {
+    id: "novasvg", ad: "NovaSVG", ikon: "assets/site/novasvg.svg",
+    baslik: "Logonun resmi yeter, çizime çevirir",
+    yazi: "Elindeki logo resmini temiz bir SVG çizimine dönüştürür. 3D tasarımına ekler, istediğin ölçüde basarsın.",
+    gorseller: [{ src: "assets/site/novasvg-cizim.webp", alt: "Bulanık resimden net SVG çizimine dönüşüm", genis: true }],
+    video: null,
+    adimlar: [["Resmi seç", "Galerinden logonun resmini aç."], ["Kırp", "Yalnızca logoyu çerçeveye al."], ["Ölçüyü yaz", "Genişliği milimetre olarak gir."], ["SVG kaydet", "Dosyanı sakla ya da paylaş."]],
+    ozellikler: [["Tek renk çevirme", "Kabartma ve anahtarlık için sade çizim."], ["Renkli çevirme", "Her renk ayrı katman olur, istemediğini çıkarırsın."], ["Gerçek ölçü", "Logonun genişliğini mm olarak verirsin."], ["Kâğıttan logo", "Fotoğrafını çek, kırp, çizime çevir."], ["İnce ayar", "Yumuşatma ve leke temizleme senin elinde."], ["Resmin sende kalır", "Çevirme telefonunda yapılır."]],
+    lisans: "Resmi açıp sonucu görmek ücretsizdir. SVG kaydetmek ve paylaşmak için anahtar gerekir. Bir anahtar bir telefonda çalışır.",
+    aylik: "", yillik: ""
+  },
+  {
+    id: "nova-hesaplayici", ad: "Nova Hesaplayıcı", ikon: "assets/site/hesaplayici.svg",
+    baslik: "Bu baskıyı kaça satmalısın?",
+    yazi: "Filamentten işçiliğe bütün giderleri hesaplar, kârını ekler ve satış fiyatını söyler.",
+    gorseller: [{ src: "assets/site/hesaplayici-1.webp", alt: "Bir adedin maliyetini kalem kalem gösteren ekran" }, { src: "assets/site/hesaplayici-2.webp", alt: "Kâr oranı ve fiyat ekranı" }],
+    video: { src: "assets/site/video-hesaplayici.mp4", kapak: "assets/site/video-hesaplayici.webp" },
+    adimlar: [["Gramı ve süreyi gir", "İkisini de dilimleyici programından al."], ["Maliyeti gör", "Her kalem ayrı bir katman olarak görünür."], ["Kârını seç", "Hazır oranlardan seç ya da kendin yaz."], ["Teklifi gönder", "Logolu teklifi müşterine ilet."]],
+    ozellikler: [["Gerçek maliyet", "Filament, elektrik, yıpranma, fire, işçilik ve paket."], ["Kâr ve indirim", "Oranı değiştir, fiyat anında güncellenir."], ["Logolu teklif", "Görsel olarak hazırlanır, WhatsApp'tan gider."], ["İş takibi", "Tekliften teslimata kadar her işin durumu."], ["Filament stoğu", "Elinde kaç gram kaldığını görürsün."], ["Özet", "İşlerinin toplamı tek ekranda."]],
+    lisans: "Hesaplama ücretsizdir. Kaydetmek ve teklif paylaşmak için anahtar gerekir. Bir anahtar bir telefonda çalışır.",
+    aylik: "", yillik: ""
+  },
+  {
+    id: "mypos", ad: "MyPOS", ikon: "assets/site/mypos.png", mor: true,
+    baslik: "Veresiye defterin artık cebinde",
+    yazi: "Müşteri borçlarını, tahsilatı, ürünleri ve stoğu telefondan ve bilgisayardan takip edersin.",
+    gorseller: [{ src: "assets/site/mypos-1.webp", alt: "Örnek müşteri listesi ve borçları" }, { src: "assets/site/mypos-2.webp", alt: "Bir müşterinin borcu ve hareketleri" }],
+    video: { src: "assets/site/video-mypos.mp4", kapak: "assets/site/video-mypos.webp" },
+    adimlar: [["Müşterini ekle", "Adını ve telefonunu yaz."], ["Satış gir", "Ürünleri seç, tutar borca eklensin."], ["Ödeme al", "Kalan borç hemen güncellenir."], ["Fişi paylaş", "Fişi PDF olarak ya da bakiyeyi WhatsApp'tan gönder."]],
+    ozellikler: [["Borç takibi", "Kim ne kadar borçlu, tek listede."], ["Ürün ve stok", "Fiyat, kategori ve kalan adet."], ["A4 rapor", "Seçtiğin tarih aralığının bütün hareketleri."], ["Borç hatırlatma", "Geciken müşterileri sana bildirir."], ["Bilgisayardan kullanım", "Aynı hesapla web sürümünü açarsın."], ["Excel yedeği", "Verilerini indirir, geri yüklersin."]],
+    lisans: "5 müşteriye kadar ücretsizdir. Daha fazlası için anahtar gerekir. Anahtar MyPOS hesabına bağlanır, telefonda da bilgisayarda da çalışır.",
+    aylik: "249", yillik: "999"
+  }
+];
