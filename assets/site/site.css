@@ -210,3 +210,11 @@ a.fiyat.paket{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:center;justi
 @keyframes dog{from{opacity:0;transform:scale(.2) rotate(-60deg)}}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
+
+.tanit-yazi .surum{margin-top:16px;font-size:16px;color:var(--soluk)}.surum a{color:var(--ince)}
+.kur{padding-block:clamp(56px,7vw,96px)}
+.kur ol{list-style:none;counter-reset:k;padding:0;margin:0 0 28px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:28px 36px}
+.kur li{counter-increment:k;border-top:2px solid var(--cizgi);padding-top:18px}
+.kur h3{font-size:23px;margin-bottom:6px}.kur h3::before{content:counter(k) ". ";color:var(--ince)}
+.kur p{color:#d5e5da;max-width:44em}
+.kur ol{margin-top:32px}

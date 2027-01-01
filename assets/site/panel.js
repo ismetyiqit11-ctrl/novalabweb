@@ -237,6 +237,30 @@
         const ig = al1.find(x => x[0] === "instagram")?.[1].value.trim(); if (ig && !/^https:\/\//.test(ig)) throw new Error("Instagram bağlantısı https:// ile başlamalı.");
         await ayarYaz(y => { for (const [k, kutu, ilk] of al1) { const v = kutu.value.replace(/\r/g, "").trim(); if (v && v !== ilk) y[k] = v; else delete y[k]; } for (const [k, c] of giz) if (c.checked) delete y["hide_" + k]; else y["hide_" + k] = true; if (logo) y.logo = logo; else delete y.logo; });
         bildir("Yayınlandı."); }); } }, el("p", { class: "not" }, "Bir alanı boş bırakırsan sitedeki baştaki yazı görünür."), Object.entries(gr).map(([g, x], i) => el("details", { open: !i }, el("summary", null, g), el("div", null, x))), el("div", { class: "kaydet" }, kay))];
+    },
+
+    /* ---------- Şifre ---------- */
+    async sifre() {
+      const { data } = await db.auth.getUser(), eposta = data.user?.email || "";
+      const k = (ac) => el("input", { type: "password", autocomplete: ac, required: true, maxlength: 72 });
+      const eski = k("current-password"), yeni = k("new-password"), tek = k("new-password"), hata = el("p", { class: "hata", role: "alert", hidden: true }), kay = el("button", { class: "ana" }, "Şifreyi değiştir");
+      const de = (y, a) => { hata.textContent = y; hata.hidden = !y; a?.focus(); };
+      const form = el("form", { class: "kart", style: "max-width:520px", novalidate: true, onsubmit: e => { e.preventDefault(); de("");
+        if (!eski.value) return de("Şimdiki şifreni yaz.", eski);
+        if (yeni.value.length < 10) return de("Yeni şifre en az 10 karakter olsun.", yeni);
+        if (yeni.value === eski.value) return de("Yeni şifre eskisinden farklı olsun.", yeni);
+        if (yeni.value !== tek.value) return de("Yeni şifreler aynı değil.", tek);
+        mesgul(kay, async () => {
+          const g = await db.auth.signInWithPassword({ email: eposta, password: eski.value });
+          if (g.error) return de(/invalid login/i.test(g.error.message) ? "Şimdiki şifren yanlış." : hataYazi(g.error), eski);
+          const r = await db.auth.updateUser({ password: yeni.value });
+          if (r.error) return de(/weak|pwned|leaked/i.test(r.error.message) ? "Bu şifre kolay tahmin edilir, başka bir şifre seç." : hataYazi(r.error), yeni);
+          const c = await db.auth.signOut({ scope: "others" });
+          form.reset(); bildir(c.error ? "Şifren değişti." : "Şifren değişti. Diğer cihazlarda yeniden girmen gerekecek.");
+        }); } },
+        el("input", { type: "email", value: eposta, autocomplete: "username", readonly: true, hidden: true }),
+        el("p", { class: "not" }, "En az 10 karakter yaz. Başka yerde kullanmadığın bir şifre seç."), alan("Şimdiki şifre", eski), alan("Yeni şifre", yeni), alan("Yeni şifre, tekrar", tek), hata, el("div", null, kay));
+      return [tepe("Şifre değiştir"), form];
     }
   };
 

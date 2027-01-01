@@ -41,16 +41,21 @@
     const gorseller = a.gorseller.map((g, i) => el("img", { class: g.genis ? "genis" : "dar", src: g.src, alt: g.alt, ...(i ? {} : { fetchpriority: "high" }) }));
     const videolar = (a.videolar || []).map(v => oynatici(v, `${a.ad}: ${v.ad}`, a.videolar.length > 1 ? v.ad : ""));
 
-    $("#icerik").replaceChildren(
+    $("#icerik").replaceChildren(...[
       el("section", { class: "orta tanit" },
         el("div", { class: "tanit-yazi" }, el("p", { class: "ad" }, a.ad), baslik, el("p", null, a.yazi),
-          el("div", { class: "dugmeler" }, el("a", { class: "dugme", href: ig }, "Uygulamayı iste"), kullan)),
+          el("div", { class: "dugmeler" }, a.indir ? el("a", { class: "dugme", href: a.indir.dosya, download: true }, "Ücretsiz indir") : el("a", { class: "dugme", href: ig }, "Uygulamayı iste"), kullan),
+          a.indir ? el("p", { class: "surum" }, "Sürüm ", el("span", { class: "surum-no" }, a.indir.surum), `, Android ${a.indir.android} ve üstü. `, el("a", { href: "#" + a.id, class: "kur-git" }, "Nasıl kurulur?")) : null),
         el("div", { class: "tanit-gorsel" + (a.reklamlar?.length > 1 ? " ikili" : "") }, ...(a.reklamlar?.length ? a.reklamlar.map((r, i) => oynatici(r, `${a.ad} reklam ${i + 1}`, "")) : gorseller))),
       el("section", { class: "kullan", id: "kullanim" }, el("div", { class: "orta" },
         el("div", { class: "kullan-yazi" + (videolar.length === 1 ? "" : " tam") }, el("h2", { class: "orta-baslik" }, "Nasıl kullanılır?"),
           el("ol", { class: "basamak" }, ...a.adimlar.map(([t, d], i) =>
             el("li", null, el("span", { "aria-hidden": "true" }, String(i + 1)), el("div", null, el("h3", null, t), el("p", null, d)))))),
         videolar.length > 1 ? el("div", { class: "videolar" }, ...videolar) : videolar[0])),
+      a.indir ? el("section", { class: "orta kur", id: "kurulum" }, el("h2", { class: "orta-baslik" }, "Nasıl kurulur?"),
+        el("ol", null, ...[["İndir", "Ücretsiz indir düğmesine dokun. Tarayıcı dosya için uyarı gösterirse indirmeye devam et."], ["Kur", "İnen dosyayı aç. Telefon sorarsa tarayıcına bu kaynaktan yükleme izni ver, sonra Yükle'ye dokun."], ["Dene, sonra aç", a.indir.son || "Uygulamayı ücretsiz dene. Anahtarını alınca uygulamadaki Lisans ekranına yapıştır."]]
+          .map(([t, d]) => el("li", null, el("h3", null, t), el("p", null, d)))),
+        el("p", { class: "surum" }, `${a.ad} Google Play dışından kurulur, bu yüzden telefonun izin ister. Uygulamayı yalnızca bu siteden indir.`)) : null,
       el("section", { class: "acik bant" }, el("div", { class: "orta" }, el("h2", { class: "orta-baslik" }, "Neler yapar?"),
         el("div", { class: "ozellikler" }, ...a.ozellikler.map(([t, d]) => el("div", null, el("h3", null, t), el("p", null, d)))))),
       el("section", { class: "orta lisans" },
@@ -60,10 +65,21 @@
               a.aylik ? el("div", { class: "fiyat" }, el("span", null, "Aylık anahtar"), el("b", null, tl(a.aylik))) : null,
               a.yillik ? el("div", { class: "fiyat dolu" }, el("span", null, "Yıllık anahtar"), el("b", null, tl(a.yillik))) : null,
               !paket.gizli && paket.uygulamalar.includes(a.id) ? el("a", { class: "fiyat paket", href: ig }, el("span", null, el("strong", null, paket.ad), " ", paket.yazi), el("b", null, tl(paket.yillik), el("small", null, " / yıl"))) : null)
-          : el("div", { class: "dugmeler" }, el("a", { class: "dugme", href: ig }, "Fiyat için yaz"))));
+          : el("div", { class: "dugmeler" }, el("a", { class: "dugme", href: ig }, "Fiyat için yaz")))].filter(Boolean));
+    const git = $(".kur-git"); if (git) git.onclick = e => { e.preventDefault(); $("#kurulum").scrollIntoView(); };
+    surumOku(a);
     document.querySelectorAll(".ig").forEach(x => (x.href = ig));
     if (!ilk) { scrollTo({ top: 0, behavior: "instant" }); baslik.focus({ preventScroll: true }); }
     ilk = false;
+  }
+
+  // Kendi deposundan güncellenen uygulamanın sürüm yazısı oradan okunur.
+  const surumler = {};
+  function surumOku(a) {
+    if (!a.indir?.bilgi) return;
+    const yaz = () => { const e = $(".surum-no"); if (e && surumler[a.id] && document.title.startsWith(a.ad)) e.textContent = surumler[a.id]; };
+    if (surumler[a.id]) return yaz();
+    fetch(a.indir.bilgi).then(r => r.json()).then(b => { if (/^[\d.]+$/.test(b.versionName)) { surumler[a.id] = b.versionName; yaz(); } }).catch(() => {});
   }
 
   ciz();
