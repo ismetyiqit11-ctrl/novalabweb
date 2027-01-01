@@ -13,6 +13,17 @@
   };
   const tl = v => (/^[\d.,]+$/.test(v) ? v + " TL" : v);
 
+  // Kapak üstünde büyük oynat düğmesi; basınca sesli başlar ve tarayıcının kendi kontrolleri açılır.
+  function oynatici(v, ad, baslik) {
+    const video = el("video", { src: v.src, poster: v.kapak, playsinline: true, preload: "none", "aria-label": ad });
+    const dugme = el("button", { type: "button", class: "oynat", "aria-label": ad + " videosunu oynat" });
+    dugme.onclick = () => {
+      document.querySelectorAll("video").forEach(x => x !== video && x.pause());
+      video.controls = true; dugme.remove(); video.play().catch(() => {}); video.focus();
+    };
+    return el("figure", { class: "video" }, el("div", { class: "cerceve" }, video, dugme), baslik ? el("figcaption", null, baslik) : null);
+  }
+
   function ciz() {
     const a = uygulamalar.find(x => "#" + x.id === location.hash) || uygulamalar[0];
     document.body.classList.toggle("mor", !!a.mor);
@@ -25,19 +36,18 @@
     kullan.onclick = e => { e.preventDefault(); $("#kullanim").scrollIntoView(); };
     const baslik = el("h1", { tabindex: -1 }, a.baslik);
     const gorseller = a.gorseller.map((g, i) => el("img", { class: g.genis ? "genis" : "dar", src: g.src, alt: g.alt, ...(i ? {} : { fetchpriority: "high" }) }));
-    const video = a.video && el("figure", { class: "video" },
-      el("video", { src: a.video.src, poster: a.video.kapak, controls: true, playsinline: true, preload: "none", "aria-label": a.ad + " kullanım videosu" }));
+    const videolar = (a.videolar || []).map(v => oynatici(v, `${a.ad}: ${v.ad}`, a.videolar.length > 1 ? v.ad : ""));
 
     $("#icerik").replaceChildren(
       el("section", { class: "orta tanit" },
         el("div", { class: "tanit-yazi" }, el("p", { class: "ad" }, a.ad), baslik, el("p", null, a.yazi),
           el("div", { class: "dugmeler" }, el("a", { class: "dugme", href: ig }, "Uygulamayı iste"), kullan)),
-        el("div", { class: "tanit-gorsel" }, ...gorseller)),
+        el("div", { class: "tanit-gorsel" }, ...(a.reklam ? [oynatici(a.reklam, a.ad + " tanıtım", "")] : gorseller))),
       el("section", { class: "kullan", id: "kullanim" }, el("div", { class: "orta" },
-        el("div", { class: "kullan-yazi" }, el("h2", { class: "orta-baslik" }, "Nasıl kullanılır?"),
+        el("div", { class: "kullan-yazi" + (videolar.length === 1 ? "" : " tam") }, el("h2", { class: "orta-baslik" }, "Nasıl kullanılır?"),
           el("ol", { class: "basamak" }, ...a.adimlar.map(([t, d], i) =>
             el("li", null, el("span", { "aria-hidden": "true" }, String(i + 1)), el("div", null, el("h3", null, t), el("p", null, d)))))),
-        video)),
+        videolar.length > 1 ? el("div", { class: "videolar" }, ...videolar) : videolar[0])),
       el("section", { class: "acik bant" }, el("div", { class: "orta" }, el("h2", { class: "orta-baslik" }, "Neler yapar?"),
         el("div", { class: "ozellikler" }, ...a.ozellikler.map(([t, d]) => el("div", null, el("h3", null, t), el("p", null, d)))))),
       el("section", { class: "orta lisans" },

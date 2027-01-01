@@ -150,13 +150,24 @@ dialog p{white-space:pre-line;color:var(--gri)}
 .kullan-yazi{flex:1 1 360px;min-width:0;display:flex;flex-direction:column;gap:32px}
 .orta-baslik{font-size:clamp(34px,3.8vw,52px);line-height:1.08;letter-spacing:-.02em}
 .basamak{list-style:none;padding:0;display:grid;gap:24px 40px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
-.kullan-yazi:only-child .basamak{grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}
+.kullan-yazi.tam{flex-basis:100%}
+.kullan-yazi.tam .basamak{grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}
 .basamak li{display:flex;gap:18px}
 .basamak li>span{flex:none;width:40px;height:40px;border-radius:12px;background:var(--vurgu);color:var(--vurgu-yazi);display:grid;place-items:center;font-weight:700}
 .basamak h3{font-size:22px;line-height:1.3}
 .basamak p{margin-top:2px;color:#d5e5da}
 .video{flex:0 1 380px;margin:0 auto;min-width:0}
-.video video{display:block;width:100%;max-height:min(760px,88vh);aspect-ratio:9/16;border-radius:28px;background:#04100a}
+.cerceve{position:relative;aspect-ratio:9/16;border-radius:28px;overflow:hidden;background:#020503}
+.cerceve video{display:block;width:100%;height:100%;object-fit:contain}
+.video figcaption{margin-top:12px;font-weight:500;text-align:center}
+.oynat{position:absolute;inset:0;width:100%;border:0;background:none;display:grid;place-items:center}
+.oynat::before{content:"";width:84px;height:84px;border-radius:50%;background:var(--sari) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 84 84'%3E%3Cpath d='M34 27L60 42L34 57Z' fill='%232a1c00'/%3E%3C/svg%3E") center/100%;box-shadow:0 8px 30px #0009;transition:transform .2s}
+.oynat:hover::before{transform:scale(1.08)}
+.oynat:focus-visible{outline-offset:-6px;border-radius:28px}
+.tanit-gorsel .video{flex-basis:370px}
+.tanit-gorsel .cerceve{box-shadow:0 0 0 1px #ffffff1f,0 30px 80px #0008}
+.videolar{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:24px;width:100%}
+.videolar .video{width:100%;max-width:340px}
 .ozellikler{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:32px 40px;margin-top:36px}
 .ozellikler div{border-top:2px solid var(--cizgi);padding-top:16px}
 .ozellikler h3{font-size:22px;line-height:1.3;margin-bottom:4px}
