@@ -6,9 +6,16 @@ window.NOVA_APPS = [
     yazi: "3D yazıcı için parça tasarlama uygulaması. Bilgisayar başına geçmeden çizer, 3D görür ve STL alırsın.",
     gorseller: [{ src: "assets/site/novacad-cizim.webp", alt: "60 mm ölçülü köşebent parçası", genis: true }],
     reklam: { src: "assets/site/reklam-novacad.mp4", kapak: "assets/site/reklam-novacad.webp" },
-    videolar: [],
-    adimlar: [["Şekli çiz", "Tablada parçanın şeklini oluştur."], ["Ölçüyü yaz", "Kenarları milimetre olarak ayarla."], ["3D gör", "Parçayı çevirerek her yanını kontrol et."], ["STL al", "Dosyanı kaydet, dilimleyicide aç ve bas."]],
-    ozellikler: [["Telefonda çizim", "Tabla Bambu Lab A1 ölçüsünde, 256 × 256 mm."], ["3D önizleme", "Parçayı basmadan önce görürsün."], ["Yazı ekleme", "Türkçe karakterli yazıları şekle çevirir."], ["Kamerayla tarama", "Elindeki parçayı çekip tablaya aktarırsın."], ["STL kaydetme ve paylaşma", "Dosyan dilimleyici programında açılır."], ["SVG ve STL ekleme", "Hazır dosyanı tablaya alıp tasarımına katarsın."]],
+    videolar: [
+      { ad: "Kalemlik yapımı", src: "assets/site/novacad-kullanim-1.mp4", kapak: "assets/site/novacad-kullanim-1.webp" },
+      { ad: "Delik ve vida yuvası", src: "assets/site/novacad-kullanim-2.mp4", kapak: "assets/site/novacad-kullanim-2.webp" },
+      { ad: "Kendi çizimin", src: "assets/site/novacad-kullanim-3.mp4", kapak: "assets/site/novacad-kullanim-3.webp" },
+      { ad: "Yazı ve logo", src: "assets/site/novacad-kullanim-4.mp4", kapak: "assets/site/novacad-kullanim-4.webp" },
+      { ad: "Ölçü alma", src: "assets/site/novacad-kullanim-5.mp4", kapak: "assets/site/novacad-kullanim-5.webp" },
+      { ad: "Kamerayla tarama", src: "assets/site/novacad-kullanim-6.mp4", kapak: "assets/site/novacad-kullanim-6.webp" }
+    ],
+    adimlar: [["Şekli seç", "Hazır bir şekil ekle ya da kendin çiz."], ["Ölçüsünü yaz", "En, boy ve yüksekliği milimetre olarak gir."], ["Şekil ver", "Köşeleri yuvarla, içini boşalt, delik aç."], ["STL al", "Kaydet, dilimleyicide aç ve bas."]],
+    ozellikler: [["Hazır şekil ve çizim", "Çizgi, daire, yay ve eğriyle kendi parçanı çizersin."], ["Delik ve vida yuvası", "M3'ten M16'ya hazır ölçüler, havşa başı dahil."], ["Yazı ve logo", "Kabartma ya da oyma olarak yüzeye yerleşir."], ["Ölçü alma", "Mesafe, çap ve açıyı modelin üstünde görürsün."], ["Kamerayla tarama", "Düz ya da hacimli parçayı telefonunla modele çevirirsin."], ["SVG ve STL", "Hazır dosyanı eklersin, parçanı STL olarak alırsın."]],
     lisans: "Çizim, tarama ve ölçme ücretsizdir. STL almak ve projeyi dosyaya kaydetmek için anahtar gerekir. Bir anahtar bir telefonda çalışır.",
     aylik: "", yillik: ""
   },

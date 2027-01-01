@@ -19,9 +19,12 @@
     const dugme = el("button", { type: "button", class: "oynat", "aria-label": ad + " videosunu oynat" });
     dugme.onclick = () => {
       document.querySelectorAll("video").forEach(x => x !== video && x.pause());
-      video.controls = true; dugme.remove(); video.play().catch(() => {}); video.focus();
+      video.controls = true; dugme.remove();
+      document.querySelectorAll(".oynuyor").forEach(x => x.classList.remove("oynuyor")); kutu.classList.add("oynuyor");
+      video.play().catch(() => {}); video.focus();
     };
-    return el("figure", { class: "video" }, el("div", { class: "cerceve" }, video, dugme), baslik ? el("figcaption", null, baslik) : null);
+    const kutu = el("figure", { class: "video" }, el("div", { class: "cerceve" }, video, dugme), baslik ? el("figcaption", null, baslik) : null);
+    return kutu;
   }
 
   function ciz() {
