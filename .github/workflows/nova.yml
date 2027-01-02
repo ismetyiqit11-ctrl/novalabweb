@@ -67,6 +67,9 @@ jobs:
           #define VOLUME_UP_PIN       GPIO_NUM_38
           #define VOLUME_DOWN_PIN     GPIO_NUM_39
 
+          // Dokunma: TTP223 (VCC -> 3V3, dokununca HIGH). Takili degilse zarari yok.
+          #define TOUCH_PIN           GPIO_NUM_4
+
           // Ekran: ST7789 240x240. SPI mode 3, CS pini olan ve olmayan moduller icin.
           #define LCD_SDA_PIN  GPIO_NUM_8
           #define LCD_SCL_PIN  GPIO_NUM_9
@@ -1255,6 +1258,9 @@ jobs:
                   play_ = std::move(play);
                   stop_ = std::move(stop);
               }
+              // Mesaj ya da tepki suresince bekleme ekrani yerine yuz gorunur.
+              bool FaceWanted() const { return alert_until_ > 0; }
+              void OnTouch(bool hold);  // yalnizca ana gorevde
               void EnterWifiSetup();  // yalnizca ana gorevde
               std::string PanelCode();
               std::string PanelUrl();
@@ -1265,7 +1271,11 @@ jobs:
               std::function<bool(const std::string&)> show_screen_;
               std::vector<std::string> outbox_;
               std::string temperature_, weather_, weather_report_, weather_city_;
-              int64_t weather_next_ = 0, alert_until_ = 0;
+              int64_t weather_next_ = 0;
+              std::atomic<int64_t> alert_until_ = 0;
+              bool touch_face_ = false;
+              int touch_last_ = -1, touch_count_ = 0;
+              int64_t touch_time_ = 0;
               long long update_offset_ = 0;
               std::string pair_code_, bot_name_;
               int pair_tries_ = 0;
@@ -1515,9 +1525,45 @@ jobs:
                   SaveIfDirty();
               }
               alert_until_ = up + 20;
-              show_screen_("yuz");
+              touch_face_ = false;
               Application::GetInstance().Alert(fired.title.c_str(), fired.text.c_str(), "happy", Lang::Sounds::OGG_SUCCESS);
               Notify(fired.title + ": " + fired.text);
+          }
+
+          // Kafasina dokununca: kisa dokunus keyif, uzun dokunus sevgi, cok durtme kizginlik.
+          // Konusurken dokunmak susturur, mesaj varken dokunmak mesaji kapatir.
+          void NovaFeatures::OnTouch(bool hold) {
+              auto& app = Application::GetInstance();
+              const auto state = app.GetDeviceState();
+              if (state == kDeviceStateSpeaking || state == kDeviceStateListening) {
+                  if (!hold) app.ToggleChatState();
+                  return;
+              }
+              if (state != kDeviceStateIdle) return;
+              if (!hold && stop_) stop_();
+              if (alert_until_ > 0 && !touch_face_) {
+                  alert_until_ = 0;
+                  app.DismissAlert();
+                  return;
+              }
+              static constexpr const char* kTouchMoods[] = {"happy", "winking", "embarrassed", "laughing", "silly"};
+              const int64_t up = Uptime();
+              const char* mood = "loving";
+              if (!hold) {
+                  touch_count_ = up - touch_time_ <= 3 ? touch_count_ + 1 : 1;
+                  touch_time_ = up;
+                  if (touch_count_ >= 7) {
+                      mood = "angry";
+                  } else {
+                      int i = (int)(esp_random() % 5);
+                      if (i == touch_last_) i = (i + 1) % 5;
+                      touch_last_ = i;
+                      mood = kTouchMoods[i];
+                  }
+              }
+              touch_face_ = true;
+              alert_until_ = up + (hold ? 7 : 4);
+              Board::GetInstance().GetDisplay()->SetEmotion(mood);
           }
 
           NovaView NovaFeatures::View() {
@@ -1802,7 +1848,7 @@ jobs:
                   Application::GetInstance().Schedule([this, text]() {
                       if (!IsIdle()) return;
                       alert_until_ = Uptime() + 30;
-                      show_screen_("yuz");
+                      touch_face_ = false;
                       Application::GetInstance().Alert("Telegram", text.c_str(), "happy", Lang::Sounds::OGG_POPUP);
                   });
                   return "Ekranda gösteriyorum.";
@@ -1861,7 +1907,7 @@ jobs:
           #define TAG "NovaWeb"
 
           namespace {
-          constexpr char kVersion[] = "1.1";
+          constexpr char kVersion[] = "1.2";
           constexpr int kMaxAudio = 40 * 24000 * 2;  // 40 saniye
 
           int64_t Uptime() { return esp_timer_get_time() / 1000000; }
@@ -2205,7 +2251,7 @@ jobs:
                   app.Schedule([this, m]() {
                       if (!IsIdle()) return;
                       alert_until_ = Uptime() + 8;
-                      show_screen_("yuz");
+                      touch_face_ = true;
                       Board::GetInstance().GetDisplay()->SetEmotion(m.c_str());
                   });
                   return "Nova yüzünü değiştirdi.";
@@ -2216,7 +2262,7 @@ jobs:
                   app.Schedule([this, text]() {
                       if (!IsIdle()) return;
                       alert_until_ = Uptime() + 30;
-                      show_screen_("yuz");
+                      touch_face_ = false;
                       Application::GetInstance().Alert("Mesaj", text.c_str(), "happy", Lang::Sounds::OGG_POPUP);
                   });
                   return "Ekranda gösteriliyor.";
@@ -2513,7 +2559,7 @@ jobs:
               // LVGL gorevinde, her karede bir.
               void Refresh() {
                   const bool idle = Application::GetInstance().GetDeviceState() == kDeviceStateIdle;
-                  const int wanted = idle && !Talking() ? screen_.load() : (int)kFace;
+                  const int wanted = idle && !FaceWanted() ? screen_.load() : (int)kFace;
                   if (wanted != shown_ || --countdown_ <= 0) {
                       shown_ = wanted;
                       countdown_ = 15;
@@ -2544,7 +2590,7 @@ jobs:
                   std::string big, text;
                   if (idle && !message) {
                       const NovaView v = NovaFeatures::GetInstance().View();
-                      if (v.focus_left > 0 && shown_ == kFace && !Talking()) {
+                      if (v.focus_left > 0 && shown_ == kFace && !FaceWanted()) {
                           char b[24];
                           snprintf(b, sizeof(b), "%02d:%02d", v.focus_left / 60, v.focus_left % 60);
                           big = b;
@@ -2576,6 +2622,7 @@ jobs:
                   lv_obj_remove_flag(info_, LV_OBJ_FLAG_HIDDEN);
               }
 
+              bool FaceWanted() const { return Talking() || NovaFeatures::GetInstance().FaceWanted(); }
               bool Talking() const { return codec_ != nullptr && codec_->Talking(); }
 
               NovaFace::Mode CurrentMode() const {
@@ -2594,6 +2641,7 @@ jobs:
               Button talk_button_;
               Button volume_up_button_;
               Button volume_down_button_;
+              Button touch_;
               NovaDisplay* display_ = nullptr;
 
               void InitializeDisplay() {
@@ -2652,13 +2700,19 @@ jobs:
                   });
                   volume_up_button_.OnClick([this]() { ChangeVolume(10); });
                   volume_down_button_.OnClick([this]() { ChangeVolume(-10); });
+                  auto touched = [](bool hold) {
+                      Application::GetInstance().Schedule([hold]() { NovaFeatures::GetInstance().OnTouch(hold); });
+                  };
+                  touch_.OnPressDown([touched]() { touched(false); });
+                  touch_.OnLongPress([touched]() { touched(true); });
               }
 
           public:
               NovaRobot()
                   : talk_button_(TALK_BUTTON_PIN),
                     volume_up_button_(VOLUME_UP_PIN),
-                    volume_down_button_(VOLUME_DOWN_PIN) {
+                    volume_down_button_(VOLUME_DOWN_PIN),
+                    touch_(TOUCH_PIN, true, 1200) {
                   InitializeDisplay();
                   display_->SetCodec(static_cast<NovaCodec*>(GetAudioCodec()));
                   InitializeButtons();
