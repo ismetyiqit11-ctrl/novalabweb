@@ -116,6 +116,21 @@ jobs:
                   for (int i = 0; i < kVals; i++) val_[i] = ((const float*)&pose_)[i];
               }
 
+              // Acilistan sonra: gozler cizgi halinden yaylanarak acilir. Ardindan tum ekran yenilenmeli.
+              void Wake() {
+                  memset(fb_, 0, kSize * kSize * 2);
+                  pose_ = Target(mode_);
+                  for (int i = 0; i < kVals; i++) { val_[i] = ((const float*)&pose_)[i]; vel_[i] = 0; }
+                  auto& v = *(Pose*)val_;
+                  v.h = 5; v.w = 70; v.mw = 2; v.curve = 0; v.cheek = 0; v.brow = 0;
+                  blink_t_ = 9;
+                  next_blink_ = now_ + 1.6f;
+                  active_ = now_;
+                  gx_ = gy_ = gvx_ = gvy_ = 0;
+                  drawn_ = 0;
+                  last_ms_ = 0;
+              }
+
               bool SetMood(const char* name) {
                   int m = 0;
                   bool known = false;
@@ -902,6 +917,349 @@ jobs:
           #endif
           NOVA_EOF
 
+          cat > main/boards/nova-robot/nova_intro.h <<'NOVA_EOF'
+          // Nova acilis animasyonlari. nova_face.h ile ayni RGB565 tampona cizer; LVGL ya da donanim gerektirmez.
+          #pragma once
+          #include <math.h>
+          #include <stdint.h>
+          #include <string.h>
+
+          #if defined(__XTENSA__)
+          #pragma GCC push_options
+          #pragma GCC optimize("O2")
+          #endif
+
+          class NovaIntro {
+          public:
+              static constexpr int kCount = 5;
+              static const char* Name(int i) {
+                  static const char* const n[kCount] = {"goz", "yildiz", "neon", "halka", "piksel"};
+                  return n[i];
+              }
+              static int Find(const char* name) {
+                  for (int i = 0; i < kCount; i++)
+                      if (strcmp(name, Name(i)) == 0) return i;
+                  return -1;
+              }
+
+              // t: basindan beri gecen saniye. Bitince false doner; ardindan yuz gozlerini acar.
+              bool Draw(uint16_t* fb, int id, float t) {
+                  static const float length[kCount] = {1.9f, 2.9f, 3.3f, 2.8f, 2.7f};
+                  if (id < 0 || id >= kCount || t >= length[id]) return false;
+                  fb_ = fb;
+                  if (lut_[0] == 0) {
+                      for (int i = 0; i < kLut; i++) {
+                          const float q = (float)i / (kLut - 1);
+                          lut_[i] = expf(-q * 3.4f) * (1 - q);
+                      }
+                  }
+                  memset(fb, 0, kS * kS * 2);
+                  switch (id) {
+                      case 0: Eye(t); break;
+                      case 1: Star(t); break;
+                      case 2: Neon(t); break;
+                      case 3: Rings(t); break;
+                      default: Pixels(t); break;
+                  }
+                  return true;
+              }
+
+          private:
+              static constexpr int kS = 240, kLut = 128;
+              static constexpr float kLx = 68, kRx = 172, kEy = 95, kPi = 3.14159265f;  // yuzdeki goz merkezleri
+              struct Rgb { float r, g, b; };
+              static constexpr Rgb kCyan = {60, 225, 255}, kBlue = {80, 110, 255}, kGold = {255, 205, 110}, kPink = {255, 90, 190};
+              uint16_t* fb_ = nullptr;
+              float lut_[kLut] = {};
+
+              static float Sat(float x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+              static float Step(float a, float b, float t) { const float x = Sat((t - a) / (b - a)); return x * x * (3 - 2 * x); }
+              static float Out(float a, float b, float t) { const float x = 1 - Sat((t - a) / (b - a)); return 1 - x * x * x; }
+              static float Back(float a, float b, float t) {  // hafif tasip oturur
+                  const float x = Sat((t - a) / (b - a)) - 1;
+                  return 1 + 2.7f * x * x * x + 1.7f * x * x;
+              }
+              static float Mix(float a, float b, float k) { return a + (b - a) * k; }
+              static Rgb Mix(const Rgb& a, const Rgb& b, float k) { return {Mix(a.r, b.r, k), Mix(a.g, b.g, k), Mix(a.b, b.b, k)}; }
+              static float Hash(int n) { const float s = sinf(n * 12.9898f) * 43758.547f; return s - floorf(s); }
+
+              static int Lo(float v) { return v < 0 ? 0 : v > kS ? kS : (int)v; }
+              static int Hi(float v) { return v < 0 ? 0 : v > kS - 1 ? kS : (int)v + 1; }
+
+              // Isigi ekler (toplamali). a: 0..1+, fazlasi beyaza kacar.
+              void Add(int x, int y, const Rgb& c, float a) {
+                  if (a < 0.008f) return;
+                  static const uint8_t bayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+                  const float d = bayer[(y & 3) * 4 + (x & 3)] * (1 / 16.0f), w = a > 1 ? (a - 1) * 200 : 0;
+                  uint16_t& p = fb_[y * kS + x];
+                  int r = (p >> 11) + (int)((c.r * a + w) * (31 / 255.0f) + d);
+                  int g = (p >> 5 & 63) + (int)((c.g * a + w) * (63 / 255.0f) + d);
+                  int b = (p & 31) + (int)((c.b * a + w) * (31 / 255.0f) + d);
+                  if (r > 31) r = 31;
+                  if (g > 63) g = 63;
+                  if (b > 31) b = 31;
+                  p = (uint16_t)(r << 11 | g << 5 | b);
+              }
+              // d: cizgi kenarina uzaklik (icerisi eksi), g: isima genisligi
+              float Light(float d, float g) const {
+                  if (d <= -0.5f) return 1.25f;
+                  if (d < 0.5f) return Mix(1.25f, 0.55f, d + 0.5f);
+                  const float q = d / g;
+                  return q >= 1 ? 0 : 0.55f * lut_[(int)(q * (kLut - 1))];
+              }
+
+              struct Pt { float x, y; };
+              // Kirik cizgi; on: ucundan ne kadari cizildi (0..1)
+              void Stroke(const Pt* p, int n, float on, float w, float g, const Rgb& c, float a) {
+                  if (on <= 0 || a <= 0) return;
+                  float total = 0, len[26];
+                  for (int i = 0; i + 1 < n; i++) total += len[i] = hypotf(p[i + 1].x - p[i].x, p[i + 1].y - p[i].y);
+                  struct { float x, y, dx, dy, k; } s[26];
+                  int m = 0;
+                  float left = total * Sat(on), x0 = 999, y0 = 999, x1 = -999, y1 = -999;
+                  for (int i = 0; i + 1 < n && left > 0; i++) {
+                      const float q = len[i] > left ? left / len[i] : 1;
+                      s[m] = {p[i].x, p[i].y, (p[i + 1].x - p[i].x) * q, (p[i + 1].y - p[i].y) * q, 0};
+                      s[m].k = 1 / fmaxf(s[m].dx * s[m].dx + s[m].dy * s[m].dy, 1e-4f);
+                      x0 = fminf(x0, fminf(s[m].x, s[m].x + s[m].dx));
+                      x1 = fmaxf(x1, fmaxf(s[m].x, s[m].x + s[m].dx));
+                      y0 = fminf(y0, fminf(s[m].y, s[m].y + s[m].dy));
+                      y1 = fmaxf(y1, fmaxf(s[m].y, s[m].y + s[m].dy));
+                      left -= len[i];
+                      m++;
+                  }
+                  const float e = w + g, e2 = e * e;
+                  const int ax = Lo(x0 - e), bx = Hi(x1 + e);
+                  for (int y = Lo(y0 - e); y < Hi(y1 + e); y++) {
+                      for (int x = ax; x < bx; x++) {
+                          float best = e2;
+                          for (int i = 0; i < m; i++) {
+                              const float ux = x - s[i].x, uy = y - s[i].y, h = Sat((ux * s[i].dx + uy * s[i].dy) * s[i].k);
+                              const float qx = ux - s[i].dx * h, qy = uy - s[i].dy * h, d = qx * qx + qy * qy;
+                              if (d < best) best = d;
+                          }
+                          if (best < e2) Add(x, y, c, a * Light(sqrtf(best) - w, g));
+                      }
+                  }
+              }
+              void Line(float x0, float y0, float x1, float y1, float w, float g, const Rgb& c, float a) {
+                  const Pt p[2] = {{x0, y0}, {x1, y1}};
+                  Stroke(p, 2, 1, w, g, c, a);
+              }
+              void Dot(float cx, float cy, float w, float g, const Rgb& c, float a) { Line(cx, cy, cx + 0.01f, cy, w, g, c, a); }
+
+              // Yay: from acisindan baslar, span kadar doner (radyan)
+              void Arc(float cx, float cy, float r, float from, float span, float w, float g, const Rgb& c, float a) {
+                  if (span <= 0 || a <= 0 || r <= 0) return;
+                  const float e = w + g, out = r + e, in = r > e ? r - e : 0;
+                  const bool full = span >= 2 * kPi;
+                  for (int y = Lo(cy - out); y < Hi(cy + out); y++) {
+                      const float dy = y - cy, o2 = out * out - dy * dy, i2 = in * in - dy * dy;
+                      if (o2 <= 0) continue;
+                      const float ox = sqrtf(o2), ix = i2 > 0 ? sqrtf(i2) : 0;
+                      for (int x = Lo(cx - ox); x < Hi(cx + ox); x++) {
+                          const float dx = x - cx;
+                          if (fabsf(dx) < ix) {
+                              x = Lo(cx + ix) - 1 > x ? Lo(cx + ix) - 1 : x;
+                              continue;
+                          }
+                          float d = fabsf(sqrtf(dx * dx + dy * dy) - r);
+                          if (!full) {
+                              float q = atan2f(dy, dx) - from;
+                              q -= 2 * kPi * floorf(q / (2 * kPi));
+                              if (q > span) {  // en yakin uca uzaklik
+                                  const float end = q - span < 2 * kPi - q ? from + span : from;
+                                  d = hypotf(dx - r * cosf(end), dy - r * sinf(end));
+                              }
+                          }
+                          Add(x, y, c, a * Light(d - w, g));
+                      }
+                  }
+              }
+
+              // Dort uclu parlayan yildiz
+              void Sparkle(float cx, float cy, float r, const Rgb& c, float a) {
+                  if (r < 1 || a <= 0) return;
+                  const float k = 1 / r;
+                  for (int y = Lo(cy - r); y < Hi(cy + r); y++) {
+                      for (int x = Lo(cx - r); x < Hi(cx + r); x++) {
+                          const float u = fabsf(x - cx) * k, v = fabsf(y - cy) * k, f = 1 - sqrtf(u * u + v * v);
+                          if (f <= 0) continue;
+                          const float s = 0.011f / (u * v + 0.006f);
+                          Add(x, y, c, a * f * f * (s + 0.25f * f));
+                      }
+                  }
+              }
+
+              // Ortak bitis: cizgi ikiye ayrilip gozlerin yerine oturur. k: 0..1
+              void Split(float k, float half, const Rgb& c) {
+                  const float q = Step(0, 1, k), lx = Mix(120 - half / 2, kLx, q), rx = Mix(120 + half / 2, kRx, q), h = Mix(half / 2, 32, q);
+                  Line(lx - h, kEy, lx + h, kEy, 2.2f, 16, c, 1);
+                  Line(rx - h, kEy, rx + h, kEy, 2.2f, 16, c, q > 0.02f ? 1 : 0);
+              }
+
+              // 1: karanlikta bir isik belirir, ufuk cizgisi olur, goz kapaklarina ayrilir.
+              void Eye(float t) {
+                  if (t < 1.2f) {
+                      const float grow = Step(0.55f, 1.15f, t), half = 98 * grow, pulse = 1 + 0.18f * sinf(t * 16) * (1 - grow);
+                      const float in = Out(0, 0.45f, t);
+                      Line(120 - half, kEy, 120 + half + 0.01f, kEy, Mix(4.5f, 2.2f, grow) * in, 10 + 16 * in * pulse, kCyan, in);
+                      if (grow > 0) Dot(120, kEy, 2, 40 * (1 - grow) + 1, kCyan, 0.7f * (1 - grow));
+                  } else {
+                      Split((t - 1.2f) / 0.6f, 98, kCyan);
+                  }
+              }
+
+              // 2: isik tanecikleri toplanir, Nova yildizi patlar, iki goze donusur.
+              void Star(float t) {
+                  if (t < 1.25f) {
+                      for (int i = 0; i < 34; i++) {
+                          const float q = Sat((t - Hash(i) * 0.35f) / 0.9f);
+                          if (q <= 0 || q >= 1) continue;
+                          const float e = q * q, r = Mix(95 + 60 * Hash(i + 50), 0, e), a = i * 2.4f + e * 3.2f;
+                          const float e0 = fmaxf(0, q - 0.045f), r0 = Mix(95 + 60 * Hash(i + 50), 0, e0 * e0), a0 = i * 2.4f + e0 * e0 * 3.2f;
+                          Line(120 + r * cosf(a), kEy + r * sinf(a), 120 + r0 * cosf(a0), kEy + r0 * sinf(a0), 0.7f, 9, i % 4 ? kCyan : kGold, Sat(q * 4));
+                      }
+                      Dot(120, kEy, 5 * Step(0.5f, 1.25f, t), 6 + 24 * Step(0.5f, 1.25f, t), kCyan, Step(0.4f, 1, t));
+                      return;
+                  }
+                  const float s = t - 1.25f;
+                  if (s < 0.95f) {
+                      const float wave = Out(0, 0.85f, s);
+                      Arc(120, kEy, 12 + 130 * wave, 0, 7, 2.5f * (1 - wave), 12, kCyan, 0.9f * (1 - wave));
+                      Sparkle(120, kEy, 112 * Back(0, 0.4f, s) * (1 - 0.85f * Step(0.6f, 0.95f, s)), Mix(kGold, kCyan, Step(0.1f, 0.9f, s)), 1.5f);
+                      Dot(120, kEy, 3, 46 * (1 - Step(0, 0.5f, s)) + 1, {255, 255, 255}, 1 - Step(0, 0.4f, s));
+                  } else {
+                      const float q = Step(0.95f, 1.4f, s);
+                      for (int k = 0; k < 2; k++) {
+                          const float x = Mix(120, k ? kRx : kLx, q), h = 34 * Step(1.25f, 1.55f, s);
+                          Sparkle(x, kEy - 26 * sinf(q * kPi), Mix(17, 46, q) * (1 - Step(1.35f, 1.6f, s)), kCyan, 1.3f);
+                          if (h > 0) Line(x - h, kEy, x + h, kEy, 2.2f, 16, kCyan, Step(1.25f, 1.45f, s));
+                      }
+                  }
+              }
+
+              // 3: NOVA yazisi neon isikla yazilir, cizgiye cokup gozlere ayrilir.
+              void Neon(float t) {
+                  if (t >= 2.75f) { Split((t - 2.75f) / 0.5f, 98, kCyan); return; }
+                  const float squash = Step(2.35f, 2.7f, t), hy = Mix(1, 0.02f, squash);
+                  float on = 1;
+                  if (t > 1.5f && t < 1.95f) on = Hash((int)(t * 24)) > 0.42f ? 1 : 0.3f;  // neon titremesi
+                  static const Pt n[4] = {{0, 1}, {0, 0}, {1, 1}, {1, 0}}, v[3] = {{0, 0}, {0.5f, 1}, {1, 0}}, a[3] = {{0, 1}, {0.5f, 0}, {1, 1}};
+                  for (int i = 0; i < 4; i++) {
+                      Pt p[26];
+                      int m = i == 0 ? 4 : i == 1 ? 25 : 3;
+                      const float x = 27 + i * 50.0f, w = 36, prog = Step(0.1f + i * 0.3f, 0.65f + i * 0.3f, t);
+                      for (int k = 0; k < m; k++) {
+                          Pt q;
+                          if (i == 0) q = n[k];
+                          else if (i == 2) q = v[k];
+                          else if (i == 3) q = a[k];
+                          else {
+                              const float z = -kPi / 2 + k * 2 * kPi / 24;
+                              q = {0.5f + 0.54f * cosf(z), 0.5f + 0.52f * sinf(z)};
+                          }
+                          p[k] = {x + q.x * w, kEy + (q.y - 0.5f) * 58 * hy};
+                      }
+                      const Rgb c = Mix(kCyan, kBlue, i / 3.0f * (1 - squash));
+                      Stroke(p, m, prog, 2.4f, 13, c, on);
+                      if (prog > 0.02f && prog < 0.98f) {  // yazan ucun kivilcimi
+                          float total = 0, left;
+                          for (int k = 0; k + 1 < m; k++) total += hypotf(p[k + 1].x - p[k].x, p[k + 1].y - p[k].y);
+                          left = total * prog;
+                          for (int k = 0; k + 1 < m; k++) {
+                              const float l = hypotf(p[k + 1].x - p[k].x, p[k + 1].y - p[k].y);
+                              if (left <= l) {
+                                  Sparkle(Mix(p[k].x, p[k + 1].x, left / l), Mix(p[k].y, p[k + 1].y, left / l), 20, kGold, 1);
+                                  break;
+                              }
+                              left -= l;
+                          }
+                      }
+                  }
+                  const float st = Back(1.95f, 2.2f, t) * (1 - squash);
+                  if (t > 1.95f) Sparkle(211, 54, 26 * st, kGold, 1.3f);
+                  if (t > 1.5f) {
+                      const float u = Out(1.5f, 2.1f, t) * 80 * (1 - squash);
+                      Line(120 - u, 146, 120 + u, 146, 0.8f, 8, kCyan, 0.55f * on);
+                  }
+              }
+
+              // 4: teknolojik halkalar doner, doluluk tamamlaninca iki goze ayrilir.
+              void Rings(float t) {
+                  if (t < 2.1f) {
+                      const float in = Out(0, 0.5f, t), cy = Mix(120, kEy, Step(1.7f, 2.1f, t)), end = Step(1.85f, 2.1f, t), load = Step(0.25f, 1.8f, t);
+                      const float a = in * (1 - end), z = Mix(0.6f, 1, in) * (1 - 0.5f * end);
+                      Arc(120, cy, 96 * z, 0, 7, 0.4f, 4, kBlue, 0.45f * a);
+                      Arc(120, cy, 96 * z, -kPi / 2, load * 2 * kPi, 2.4f, 12, kCyan, in);
+                      const float h = -kPi / 2 + load * 2 * kPi;
+                      Dot(120 + 96 * z * cosf(h), cy + 96 * z * sinf(h), 3.5f, 14, kGold, a);
+                      for (int i = 0; i < 2; i++) Arc(120, cy, 76 * z, t * 2.6f + i * kPi, 1.9f, 1.6f, 8, kBlue, a);
+                      for (int i = 0; i < 3; i++) Arc(120, cy, 56 * z, -t * 3.6f + i * 2.094f, 1.1f, 2.2f, 8, kCyan, 0.8f * a);
+                      Dot(120, cy, 7 * in * (1 + 0.25f * sinf(t * 9)), 22, kCyan, a);
+                  } else {
+                      const float q = Step(2.1f, 2.5f, t), f = Step(2.45f, 2.78f, t);
+                      for (int k = 0; k < 2; k++) {
+                          const float x = Mix(120, k ? kRx : kLx, q), r = Mix(48, 38, q);
+                          if (f <= 0) {
+                              Arc(x, kEy, r, 0, 7, 2.4f, 12, kCyan, 1);
+                          } else if (f < 0.9f) {  // halka goz kapagi gibi kapanir
+                              Pt p[16];
+                              for (int j = 0; j < 16; j++) {
+                                  const float z = j * 2 * kPi / 15;
+                                  p[j] = {x + r * cosf(z), kEy + r * (1 - f) * sinf(z)};
+                              }
+                              Stroke(p, 16, 1, 2.4f, 12, kCyan, 1);
+                          } else {
+                              Line(x - 34, kEy, x + 34, kEy, 2.2f, 16, kCyan, 1);
+                          }
+                      }
+                  }
+              }
+
+              void Block(float x, float y, float s, const Rgb& c, float a) {
+                  for (int j = Lo(y); j < Hi(y + s - 1); j++)
+                      for (int i = Lo(x); i < Hi(x + s - 1); i++) {
+                          const float e = fminf(fminf(i - x, x + s - i), fminf(j - y, y + s - j));
+                          Add(i, j, c, a * (e < 2 ? 0.6f : 0.95f));
+                      }
+              }
+
+              // 5: pikseller yagip retro bir yuz kurar, goz kirpar, gercek yuze gecer.
+              void Pixels(float t) {
+                  static const uint32_t face[14] = {  // 20 sutun, soldan saga
+                      0x00000, 0x1E078, 0x3F0FC, 0x330CC, 0x330CC, 0x3F0FC, 0x3F0FC, 0x1E078, 0x00000, 0x00000, 0x08010, 0x0C030, 0x07FE0, 0x01F80};
+                  const float gone = Step(2.3f, 2.66f, t), wink = t > 1.72f && t < 1.92f ? 1 : 0;
+                  const int shake = t > 2.05f && t < 2.35f ? (int)(t * 22) : 0;
+                  for (int r = 0; r < 14; r++) {
+                      for (int c = 0; c < 20; c++) {
+                          if (!(face[r] >> (19 - c) & 1)) continue;
+                          const bool eye = r < 8;
+                          if (wink && eye && r != 2) continue;
+                          const float d = Hash(r * 20 + c) * 0.45f + (13 - r) * 0.045f, q = Sat((t - d) / 0.55f);
+                          if (q <= 0) continue;
+                          const float fall = q < 0.72f ? (q / 0.72f) * (q / 0.72f) : 1 - 0.09f * sinf((q - 0.72f) / 0.28f * kPi);
+                          float x = c * 12.0f, y = Mix(-30, 36 + r * 12.0f, fall);
+                          if (shake) x += (Hash(shake * 31 + r) - 0.5f) * 26;
+                          if (gone > 0) {  // gozler cizgiye iner, agiz soner
+                              if (!eye) { if (gone > 0.5f) continue; }
+                              else y = Mix(y, kEy - 5, gone);
+                          }
+                          Rgb col = eye ? Mix(kCyan, kBlue, r / 8.0f) : kPink;
+                          if (shake && Hash(shake * 7 + r) > 0.7f) col = kPink;
+                          Block(x, y, 12, col, gone > 0 ? Mix(1, 0.35f, gone) : 1);
+                      }
+                  }
+                  if (gone > 0.4f)
+                      for (int k = 0; k < 2; k++) Line((k ? kRx : kLx) - 34, kEy, (k ? kRx : kLx) + 34, kEy, 2.2f, 16, kCyan, Sat((gone - 0.4f) * 2));
+              }
+          };
+
+          #if defined(__XTENSA__)
+          #pragma GCC pop_options
+          #endif
+          NOVA_EOF
+
           cat > main/boards/nova-robot/nova_core.h <<'NOVA_EOF'
           // Nova'nin hatirlatma, aliskanlik, odaklanma ve komut mantigi.
           // Donanima bagli degildir; bilgisayarda da test edilebilir.
@@ -1225,8 +1583,8 @@ jobs:
 
           cat > main/boards/nova-robot/nova_version.h <<'NOVA_EOF'
           #pragma once
-          #define NOVA_VERSION "1.3"
-          #define NOVA_BUILD 4
+          #define NOVA_VERSION "1.4"
+          #define NOVA_BUILD 5
           #define NOVA_UPDATE_URL "https://raw.githubusercontent.com/ismetyiqit11-ctrl/novalabweb/nova-yazilim/"
           NOVA_EOF
 
@@ -1946,6 +2304,7 @@ jobs:
           #include "cjson_utils.h"
           #include "display.h"
           #include "nova_face.h"
+          #include "nova_intro.h"
           #include "nova_panel.h"
           #include "nova_version.h"
           #include "settings.h"
@@ -2190,12 +2549,13 @@ jobs:
           std::string NovaFeatures::StatusJson() {
               auto& board = Board::GetInstance();
               auto& wifi = WifiManager::GetInstance();
-              std::string token, chat, city;
+              std::string token, chat, city, intro;
               {
                   Settings s("nova", false);
                   token = s.GetString("token");
                   chat = s.GetString("chat");
                   city = s.GetString("city");
+                  intro = s.GetString("acilis", "yildiz");
               }
               CJsonUniquePtr holder(cJSON_CreateObject());
               cJSON* root = holder.get();
@@ -2217,6 +2577,7 @@ jobs:
               if (auto codec = board.GetAudioCodec()) cJSON_AddNumberToObject(root, "ses", codec->output_volume());
               if (auto light = board.GetBacklight()) cJSON_AddNumberToObject(root, "parlaklik", light->brightness());
               cJSON_AddStringToObject(root, "sehir", city.c_str());
+              cJSON_AddStringToObject(root, "acilis", intro.c_str());
 
               std::lock_guard<std::mutex> lock(mutex_);
               const int64_t now = time(nullptr), up = Uptime();
@@ -2312,6 +2673,15 @@ jobs:
                   return "Durduruldu.";
               }
               if (k == "ekran") return (ok = show_screen_(m)) ? "Ekran değişti." : "Böyle bir ekran yok.";
+              if (k == "acilis") {
+                  if (!(ok = m == "kapali" || m == "karisik" || NovaIntro::Find(m.c_str()) >= 0)) return "Böyle bir açılış yok.";
+                  {
+                      Settings s("nova", true);
+                      s.SetString("acilis", m);
+                  }
+                  if (m != "kapali" && IsIdle()) show_screen_("acilis:" + m);
+                  return m == "kapali" ? "Açılış animasyonu kapatıldı." : "Kaydedildi, Nova’nın ekranında oynuyor.";
+              }
               if (k == "yuz") {
                   bool found = false;
                   for (int i = 0; i < NovaFace::kMoodCount; i++) found |= m == NovaFace::MoodName(i);
@@ -2461,7 +2831,9 @@ jobs:
           #include "display/lcd_display.h"
           #include "display/lvgl_display/lvgl_theme.h"
           #include "nova_face.h"
+          #include "nova_intro.h"
           #include "nova_features.h"
+          #include "settings.h"
 
           #include <driver/spi_common.h>
           #include <esp_lcd_panel_io.h>
@@ -2469,6 +2841,7 @@ jobs:
           #include <esp_lcd_panel_vendor.h>
           #include <esp_heap_caps.h>
           #include <esp_timer.h>
+          #include <esp_random.h>
           #include <freertos/FreeRTOS.h>
           #include <freertos/task.h>
           #include <algorithm>
@@ -2576,6 +2949,10 @@ jobs:
                   pixels_ = static_cast<uint16_t*>(heap_caps_aligned_alloc(64, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
                   assert(pixels_ != nullptr);
                   face_.Init(pixels_);
+                  {
+                      Settings s("nova", false);
+                      StartIntro(s.GetString("acilis", "yildiz"));
+                  }
                   current_theme_ = LvglThemeManager::GetInstance().GetTheme("dark");
                   SpiLcdDisplay::SetupUI();
                   DisplayLockGuard lock(this);
@@ -2617,6 +2994,11 @@ jobs:
 
               // Herhangi bir gorevden cagrilabilir.
               bool ShowScreen(const std::string& name) {
+                  if (name.rfind("acilis:", 0) == 0) {  // panelden onizleme
+                      DisplayLockGuard lock(this);
+                      StartIntro(name.substr(7));
+                      return true;
+                  }
                   for (int i = 0; i < kScreenCount; i++) {
                       if (name == kScreenNames[i] || (i == kFace && name == "yüz") ||
                           (i == kHabits && name == "alışkanlık")) {
@@ -2640,9 +3022,38 @@ jobs:
               lv_obj_t *canvas_ = nullptr, *info_ = nullptr, *big_ = nullptr, *small_ = nullptr;
               std::atomic<int> screen_ = kFace;
               int shown_ = kFace, countdown_ = 0;
+              NovaIntro intro_;
+              int intro_id_ = -1;  // oynayan acilis
+              int64_t intro_start_ = 0;
+
+              void StartIntro(const std::string& name) {
+                  intro_id_ = name == "karisik" ? (int)(esp_random() % NovaIntro::kCount) : NovaIntro::Find(name.c_str());
+                  intro_start_ = 0;
+              }
+
+              // Acilis oynuyorsa true. Zamana bagli ilerler; kart yavaslasa da suresi uzamaz.
+              bool PlayIntro() {
+                  if (intro_id_ < 0) return false;
+                  const int64_t now = esp_timer_get_time();
+                  if (intro_start_ == 0) {
+                      intro_start_ = now;
+                      lv_obj_add_flag(info_, LV_OBJ_FLAG_HIDDEN);
+                  }
+                  if (!intro_.Draw(pixels_, intro_id_, (now - intro_start_) / 1000000.0f)) {
+                      intro_id_ = -1;
+                      countdown_ = 60;  // gozler acilirken saat vb. araya girmesin
+                      shown_ = kFace;
+                      face_.Wake();
+                  }
+                  lv_obj_invalidate(canvas_);
+                  const float ms = (esp_timer_get_time() - now) / 1000.0f;
+                  lv_timer_set_period(timer_, std::max<uint32_t>(kFrameMs, (uint32_t)(ms * 1.5f)));
+                  return true;
+              }
 
               // LVGL gorevinde, her karede bir.
               void Refresh() {
+                  if (PlayIntro()) return;
                   const bool idle = Application::GetInstance().GetDeviceState() == kDeviceStateIdle;
                   const int wanted = idle && !FaceWanted() ? screen_.load() : (int)kFace;
                   if (wanted != shown_ || --countdown_ <= 0) {
@@ -2894,7 +3305,7 @@ jobs:
           .giris{min-height:80vh;display:flex;flex-direction:column;justify-content:center;gap:16px;text-align:center;padding:24px}
           .giris .yuz{width:150px;height:150px;border-radius:34px;margin:0 auto 6px;border:1px solid var(--cizgi)}.giris h1{font-size:27px;letter-spacing:-.02em}.giris p{color:var(--soluk)}
           .odak{font-size:52px;font-weight:600;letter-spacing:-.03em;text-align:center;font-variant-numeric:tabular-nums;color:var(--t);margin:4px 0 10px}
-          .yeni{border-color:#2b7f90;background:#0d2229}#perde{position:fixed;inset:0;background:var(--bg);z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:16px;padding:28px}#perde .yuz{width:150px;height:150px;border-radius:34px;border:1px solid var(--cizgi)}#perde h1{font-size:25px;letter-spacing:-.02em}#perde p{color:var(--soluk);max-width:34ch}.cub{width:200px;height:6px;border-radius:3px;background:#2a3548;overflow:hidden}.cub i{display:block;width:40%;height:100%;background:var(--t);border-radius:3px;animation:k 1.4s ease-in-out infinite alternate}@keyframes k{to{transform:translateX(150%)}}.onay{display:flex;align-items:center;gap:12px;min-height:44px;margin-top:10px}.onay input{width:22px;height:22px;accent-color:var(--t)}
+          .acs{display:grid;grid-template-columns:1fr 1fr;gap:10px}.acs button{min-height:50px;border-radius:14px;background:var(--kart2);border:1px solid var(--cizgi);font-size:15px;padding:0 10px}.acs button[aria-pressed=true]{border-color:var(--t);color:var(--t);font-weight:600}.yeni{border-color:#2b7f90;background:#0d2229}#perde{position:fixed;inset:0;background:var(--bg);z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:16px;padding:28px}#perde .yuz{width:150px;height:150px;border-radius:34px;border:1px solid var(--cizgi)}#perde h1{font-size:25px;letter-spacing:-.02em}#perde p{color:var(--soluk);max-width:34ch}.cub{width:200px;height:6px;border-radius:3px;background:#2a3548;overflow:hidden}.cub i{display:block;width:40%;height:100%;background:var(--t);border-radius:3px;animation:k 1.4s ease-in-out infinite alternate}@keyframes k{to{transform:translateX(150%)}}.onay{display:flex;align-items:center;gap:12px;min-height:44px;margin-top:10px}.onay input{width:22px;height:22px;accent-color:var(--t)}
           .bil{display:flex;justify-content:space-between;gap:16px;padding:9px 0;border-top:1px solid var(--cizgi);font-size:15px}.bil span{color:var(--soluk)}.bil:first-of-type{border:0}
           @media (prefers-reduced-motion:reduce){*{transition:none!important}}
           </style>
@@ -2934,6 +3345,7 @@ jobs:
           <div data-s="yuz" hidden>
             <section><h2>Yüz ifadesi</h2><p class="alt">Dokun, Nova birkaç saniye o yüzü yapsın.</p><div class="izgara" id="yuzler"></div></section>
             <section><h2>Bekleme ekranı</h2><p class="alt">Nova boştayken ne göstersin?</p><div class="sec" id="ekranlar"><button data-e="yuz">Yüz</button><button data-e="saat">Saat</button><button data-e="hava">Hava</button><button data-e="aliskanlik">Alışkanlık</button></div></section>
+            <section><h2>Açılış animasyonu</h2><p class="alt">Nova açılırken oynar. Dokun, ekranında izle.</p><div class="acs" id="acilis"></div></section>
           </div>
           <div data-s="plan" hidden>
             <section><h2>Hatırlatmalar</h2><ul class="liste" id="hatirlar"></ul>
@@ -3008,6 +3420,7 @@ jobs:
           $('goster').onclick=()=>komut('goster',{m:$('yazi').value});
           $('sustur').onclick=()=>komut('sustur');
           $('ekranlar').querySelectorAll('button').forEach(b=>b.onclick=async()=>{if(await komut('ekran',{m:b.dataset.e}))$('ekranlar').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x==b))});
+          [['goz','Göz açma'],['yildiz','Nova yıldızı'],['neon','Neon yazı'],['halka','Halkalar'],['piksel','Piksel yüz'],['karisik','Her seferinde farklı'],['kapali','Kapalı']].forEach(([m,t])=>{const b=document.createElement('button');b.dataset.a=m;b.textContent=t;b.onclick=()=>komut('acilis',{m});$('acilis').append(b)});
           let hk='dk';$('hform').querySelectorAll('[data-h]').forEach(b=>b.onclick=()=>{hk=b.dataset.h;$('hform').querySelectorAll('[data-h]').forEach(x=>x.setAttribute('aria-pressed',x==b));$('hdk').hidden=hk!='dk';$('hsaat').hidden=$('hgunl').hidden=hk!='saat'});
           $('hform').onsubmit=async e=>{e.preventDefault();const m=$('hmetin').value.trim();if(!m)return bildir('Ne hatırlatacağımı yaz.',1);let ok;
             if(hk=='dk')ok=await komut('hatir_dk',{n:+$('hdk').value,m});else{const[s,dk]=$('hsaat').value.split(':');if(dk==null)return bildir('Saati seç.',1);ok=await komut('hatir_saat',{n:s*60+ +dk,m,b:$('hgun').checked})}if(ok)$('hmetin').value=''};
@@ -3036,6 +3449,7 @@ jobs:
           const DU={hazir:['Hazır','ok','neutral'],dinliyor:['Dinliyor','is','surprised'],konusuyor:['Konuşuyor','is','happy'],baglaniyor:['Düşünüyor','is','thinking'],kurulum:['Hesaba eklenmeyi bekliyor','is','thinking'],mesgul:['Meşgul','is','thinking']};
           let eski='';
           function ciz(){const u=DU[d.durum]||DU.mesgul;$('durum').textContent=u[0];$('nokta').className='nokta '+u[1];yuzKoy($('ustyuz'),u[2]);
+            document.querySelectorAll('[data-a]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.a==d.acilis));
             $('ses').ayarla(d.ses);$('parlaklik').ayarla(d.parlaklik);
             if(document.activeElement!=$('sehir'))$('sehir').value=d.sehir;$('havaalt').textContent=d.hava||(d.sehir?'Hava durumu alınıyor.':'Şehrini yaz, Nova ekranda göstersin.');
             $('odakvar').hidden=!d.odak;$('odakyok').hidden=!!d.odak;if(d.odak)$('odaksure').textContent=(d.mola?'Mola ':'')+String(Math.floor(d.odak/60)).padStart(2,0)+':'+String(d.odak%60).padStart(2,0);
@@ -3107,10 +3521,10 @@ jobs:
           mkdir yayin && cd yayin
           cp ../build/xiaozhi.bin nova.bin
           cat > surum.json <<'NOVA_EOF'
-          {"no": 4, "surum": "1.3", "not": "Nova artık uygulamadan güncelleniyor."}
+          {"no": 5, "surum": "1.4", "not": "Beş açılış animasyonu eklendi. Yüz sayfasından seç."}
           NOVA_EOF
           echo '{"git":{"deploymentEnabled":false}}' > vercel.json
           git init -q -b nova-yazilim
           git -c user.name=Nova -c user.email=noreply@github.com add -A
-          git -c user.name=Nova -c user.email=noreply@github.com commit -qm "Nova 1.3"
+          git -c user.name=Nova -c user.email=noreply@github.com commit -qm "Nova 1.4"
           git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" nova-yazilim
