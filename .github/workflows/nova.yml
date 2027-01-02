@@ -992,6 +992,12 @@ jobs:
                   return "Bu numarada hatırlatma yok.";
               }
               size_t ReminderCount() const { return reminders_.size(); }
+              const std::vector<Reminder>& reminders() const { return reminders_; }
+              static std::string When(int64_t now, const Reminder& r) {
+                  if (r.daily) return "her gün " + HhMm(r.due);
+                  const int d = Day(r.due) - Day(now);
+                  return (d <= 0 ? "bugün " : d == 1 ? "yarın " : std::to_string(d) + " gün sonra ") + HhMm(r.due);
+              }
 
               // --- Aliskanliklar ---
               std::string AddHabit(const std::string& raw) {
@@ -1147,7 +1153,8 @@ jobs:
                              "/liste - hatırlatmalar\n/sil 3 - hatırlatma sil\n"
                              "/ekle Su iç - alışkanlık ekle\n/yaptim Su iç\n/aliskanliklar\n/kaldir Su iç\n"
                              "/odak 25 - odaklanma\n/dur\n/mesaj Merhaba - ekranda göster\n"
-                             "/hava\n/ses 60\n/ekran yuz|saat|hava|aliskanlik\n/durum";
+                             "/soyle Merhaba - sesli söyle\n/hava\n/ses 60\n"
+                             "/ekran yuz|saat|hava|aliskanlik|panel\n/durum\n/panel - ayar sayfası";
                   if (cmd == "/hatirlat" || cmd == "/hergun") {
                       std::string when, text;
                       const size_t p = arg.find(' ');
@@ -1195,11 +1202,6 @@ jobs:
                   const cJSON* v = cJSON_GetObjectItem(o, k);
                   return cJSON_IsNumber(v) ? v->valuedouble : 0;
               }
-              static std::string When(int64_t now, const Reminder& r) {
-                  if (r.daily) return "her gün " + HhMm(r.due);
-                  const int d = Day(r.due) - Day(now);
-                  return (d <= 0 ? "bugün " : d == 1 ? "yarın " : std::to_string(d) + " gün sonra ") + HhMm(r.due);
-              }
               std::string Add(int64_t due, bool daily, const std::string& raw) {
                   const std::string text = Clip(raw);
                   if (text.empty()) return "Ne hatırlatacağımı da yaz.";
@@ -1220,6 +1222,9 @@ jobs:
 
           cat > main/boards/nova-robot/nova_features.h <<'NOVA_EOF'
           #pragma once
+          #include <cJSON.h>
+          #include <esp_http_server.h>
+          #include <atomic>
           #include <functional>
           #include <mutex>
           #include <string>
@@ -1245,6 +1250,14 @@ jobs:
               // show_screen: "yuz", "saat", "hava", "aliskanlik"; bilinmeyen ad icin false.
               void Start(std::function<bool(const std::string&)> show_screen);
               NovaView View();
+              // Telefondan gelen sesi calan taraf (24 kHz, 16 bit, mono). play tamponun sahibi olur.
+              void SetPlayer(std::function<bool(int16_t*, int)> play, std::function<void()> stop) {
+                  play_ = std::move(play);
+                  stop_ = std::move(stop);
+              }
+              void EnterWifiSetup();  // yalnizca ana gorevde
+              std::string PanelCode();
+              std::string PanelUrl();
 
           private:
               std::mutex mutex_;
@@ -1254,8 +1267,33 @@ jobs:
               std::string temperature_, weather_, weather_report_, weather_city_;
               int64_t weather_next_ = 0, alert_until_ = 0;
               long long update_offset_ = 0;
-              std::string pair_code_;
+              std::string pair_code_, bot_name_;
               int pair_tries_ = 0;
+              std::atomic<int> telegram_status_ = 0;
+
+              // Kontrol paneli (nova_web.cc)
+              std::function<bool(int16_t*, int)> play_;
+              std::function<void()> stop_;
+              httpd_handle_t server_ = nullptr;
+              int64_t server_retry_ = 0;
+              std::string panel_code_;
+              int panel_tries_ = 0;
+              std::atomic<int> pending_ = 0;  // 1: Wi-Fi kurulumu, 2: yeniden baslat
+              std::atomic<int> say_ = 0;      // 1: cevap bekleniyor, 2: konusuyor
+              int64_t say_until_ = 0;
+
+              void WebTick();
+              void StopWeb();
+              bool Allowed(httpd_req_t* req);
+              std::string StatusJson();
+              std::string PanelCommand(const std::string& k, const std::string& m, int n, bool b, bool& ok);
+              std::string Say(const std::string& text, bool exact);
+              static esp_err_t OnPage(httpd_req_t* req);
+              static esp_err_t OnInfo(httpd_req_t* req);
+              static esp_err_t OnLogin(httpd_req_t* req);
+              static esp_err_t OnStatus(httpd_req_t* req);
+              static esp_err_t OnCommand(httpd_req_t* req);
+              static esp_err_t OnAudio(httpd_req_t* req);
 
               void AddTools();
               void Tick();
@@ -1459,6 +1497,7 @@ jobs:
 
           // Ana gorevde saniyede bir calisir.
           void NovaFeatures::Tick() {
+              WebTick();
               if (!IsIdle()) {
                   alert_until_ = 0;
                   return;
@@ -1594,6 +1633,23 @@ jobs:
                       outbox_.clear();
                   }
                   if (token.empty()) continue;
+                  bool need_name;
+                  {
+                      std::lock_guard<std::mutex> lock(mutex_);
+                      need_name = bot_name_.empty();
+                  }
+                  if (need_name) {  // panelde "Telegram'i ac" baglantisi icin
+                      int code;
+                      auto me = Request("https://api.telegram.org/bot" + token + "/getMe", "", 10000, code);
+                      const cJSON* name = cJSON_GetObjectItem(cJSON_GetObjectItem(me.get(), "result"), "username");
+                      telegram_status_ = code;
+                      if (code != 200 || !cJSON_IsString(name)) {
+                          wait = code == 401 || code == 404 ? 20 : 10;
+                          continue;
+                      }
+                      std::lock_guard<std::mutex> lock(mutex_);
+                      bot_name_ = name->valuestring;
+                  }
 
                   std::string next;
                   {
@@ -1610,9 +1666,10 @@ jobs:
                       continue;
                   }
                   const int status = PollTelegram(token);
+                  telegram_status_ = status;
                   if (status == 401 || status == 404) {
                       ESP_LOGE(TAG, "Telegram anahtari gecersiz (HTTP %d)", status);
-                      wait = 300;
+                      wait = 20;
                   } else if (status != 200) {
                       wait = 10;
                   }
@@ -1703,20 +1760,26 @@ jobs:
               if (owner.empty()) {
                   // Eslestirme: kod yalnizca robotun ekraninda gorunur.
                   if (!is_private) return;
-                  if (!pair_code_.empty() && cmd == "/esle" && arg == pair_code_) {
-                      Settings s("nova", true);
-                      s.SetString("chat", chat);
+                  std::unique_lock<std::mutex> lock(mutex_);
+                  const bool attempt = cmd == "/esle" || (cmd == "/start" && !arg.empty());
+                  if (!pair_code_.empty() && attempt && arg == pair_code_) {
                       pair_code_.clear();
+                      lock.unlock();
+                      {
+                          Settings s("nova", true);
+                          s.SetString("chat", chat);
+                      }
                       SendTelegram(token, chat, "Bağlandık! Ben Nova. Komutlar için /yardim yaz.");
                       return;
                   }
-                  if (pair_code_.empty() || (cmd == "/esle" && ++pair_tries_ >= 5)) {
+                  if (pair_code_.empty() || (attempt && ++pair_tries_ >= 5)) {
                       char code[8];
                       snprintf(code, sizeof(code), "%06u", (unsigned)(esp_random() % 1000000));
                       pair_code_ = code;
                       pair_tries_ = 0;
                   }
                   const std::string shown = "Telegram kodu: " + pair_code_;
+                  lock.unlock();
                   Application::GetInstance().Schedule([shown]() {
                       Board::GetInstance().GetDisplay()->ShowNotification(shown, 60000);
                   });
@@ -1750,7 +1813,9 @@ jobs:
                   Application::GetInstance().Schedule([v]() { Board::GetInstance().GetAudioCodec()->SetOutputVolume(v); });
                   return "Ses: " + arg;
               }
-              if (cmd == "/ekran") return show_screen_(arg) ? "Ekran değişti." : "Seçenekler: yuz, saat, hava, aliskanlik";
+              if (cmd == "/ekran") return show_screen_(arg) ? "Ekran değişti." : "Seçenekler: yuz, saat, hava, aliskanlik, panel";
+              if (cmd == "/soyle") return Say(arg, true);
+              if (cmd == "/panel") return "Evdeki Wi-Fi'a bağlıyken aç: " + PanelUrl();
               if (cmd == "/hava") {
                   std::lock_guard<std::mutex> lock(mutex_);
                   return weather_report_.empty() ? "Hava durumu ayarlı değil veya henüz alınamadı." : weather_report_;
@@ -1765,6 +1830,493 @@ jobs:
                          (left > 0 ? "\nOdaklanma: " + std::to_string((left + 59) / 60) + " dk kaldı" : "");
               }
               return "Bu komutu bilmiyorum. /yardim yaz.";
+          }
+          NOVA_EOF
+
+          cat > main/boards/nova-robot/nova_web.cc <<'NOVA_EOF'
+          // Nova kontrol paneli: robotun kendi icindeki web sayfasi ve komutlari.
+          // Yalnizca ev aginda calisir. Giris: robotun ekranindaki 6 haneli kod.
+          #include "nova_features.h"
+
+          #include "application.h"
+          #include "assets/lang_config.h"
+          #include "backlight.h"
+          #include "board.h"
+          #include "cjson_utils.h"
+          #include "display.h"
+          #include "nova_face.h"
+          #include "nova_panel.h"
+          #include "settings.h"
+          #include "wifi_board.h"
+
+          #include <esp_heap_caps.h>
+          #include <esp_log.h>
+          #include <esp_random.h>
+          #include <esp_timer.h>
+          #include <wifi_manager.h>
+          #include <algorithm>
+          #include <cstring>
+          #include <ctime>
+
+          #define TAG "NovaWeb"
+
+          namespace {
+          constexpr char kVersion[] = "1.1";
+          constexpr int kMaxAudio = 40 * 24000 * 2;  // 40 saniye
+
+          int64_t Uptime() { return esp_timer_get_time() / 1000000; }
+
+          std::string RandomHex(int words) {
+              std::string out;
+              char b[12];
+              for (int i = 0; i < words; i++) {
+                  snprintf(b, sizeof(b), "%08x", (unsigned)esp_random());
+                  out += b;
+              }
+              return out;
+          }
+
+          std::string SixDigits() {
+              char b[8];
+              snprintf(b, sizeof(b), "%06u", (unsigned)(esp_random() % 1000000));
+              return b;
+          }
+
+          bool Same(const std::string& a, const std::string& b) {  // sabit surede karsilastirir
+              if (a.empty() || a.size() != b.size()) return false;
+              unsigned char d = 0;
+              for (size_t i = 0; i < a.size(); i++) d |= (unsigned char)(a[i] ^ b[i]);
+              return d == 0;
+          }
+
+          std::string Print(cJSON* root) {
+              CJsonStringUniquePtr text(cJSON_PrintUnformatted(root));
+              return text ? std::string(text.get()) : "{}";
+          }
+
+          esp_err_t Send(httpd_req_t* req, const std::string& json, const char* status = "200 OK") {
+              httpd_resp_set_status(req, status);
+              httpd_resp_set_type(req, "application/json; charset=utf-8");
+              httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+              return httpd_resp_send(req, json.data(), json.size());
+          }
+
+          esp_err_t Reply(httpd_req_t* req, bool ok, const std::string& message, const char* status = "200 OK") {
+              CJsonUniquePtr root(cJSON_CreateObject());
+              cJSON_AddBoolToObject(root.get(), "ok", ok);
+              cJSON_AddStringToObject(root.get(), "mesaj", message.c_str());
+              return Send(req, Print(root.get()), status);
+          }
+
+          bool Receive(httpd_req_t* req, char* out, size_t size) {
+              size_t got = 0;
+              int waits = 0;
+              while (got < size) {
+                  const int n = httpd_req_recv(req, out + got, std::min<size_t>(size - got, 4096));
+                  if (n == HTTPD_SOCK_ERR_TIMEOUT && ++waits < 3) continue;
+                  if (n <= 0) return false;
+                  got += n;
+              }
+              return true;
+          }
+
+          CJsonUniquePtr ReceiveJson(httpd_req_t* req) {
+              if (req->content_len == 0 || req->content_len > 2048) return nullptr;
+              std::string body(req->content_len, 0);
+              if (!Receive(req, body.data(), body.size())) return nullptr;
+              return CJsonUniquePtr(cJSON_Parse(body.c_str()));
+          }
+
+          std::string Text(const cJSON* root, const char* key) {
+              const cJSON* v = cJSON_GetObjectItem(root, key);
+              return cJSON_IsString(v) ? v->valuestring : "";
+          }
+
+          bool IsIdle() { return Application::GetInstance().GetDeviceState() == kDeviceStateIdle; }
+          }  // namespace
+
+          std::string NovaFeatures::PanelUrl() {
+              auto& wifi = WifiManager::GetInstance();
+              return wifi.IsConnected() ? "http://" + wifi.GetIpAddress() : "Wi-Fi bağlı değil";
+          }
+
+          std::string NovaFeatures::PanelCode() {
+              std::lock_guard<std::mutex> lock(mutex_);
+              if (panel_code_.empty()) panel_code_ = SixDigits();
+              return panel_code_;
+          }
+
+          void NovaFeatures::StopWeb() {
+              if (server_ == nullptr) return;
+              httpd_stop(server_);
+              server_ = nullptr;
+          }
+
+          void NovaFeatures::EnterWifiSetup() {
+              StopWeb();  // kurulum sayfasi da 80 numarali kapiyi kullanir
+              server_retry_ = Uptime() + 10;
+              static_cast<WifiBoard&>(Board::GetInstance()).EnterWifiConfigMode();
+          }
+
+          // Ana gorevde saniyede bir.
+          void NovaFeatures::WebTick() {
+              auto& app = Application::GetInstance();
+              const auto state = app.GetDeviceState();
+              const int64_t up = Uptime();
+
+              switch (pending_.exchange(0)) {
+                  case 1: EnterWifiSetup(); return;
+                  case 2: StopWeb(); app.Reboot(); return;
+                  default: break;
+              }
+
+              // "Aynen soyle" bitince mikrofonu acik birakma.
+              if (say_ == 1 && state == kDeviceStateSpeaking) say_ = 2;
+              if (say_ == 2 && state == kDeviceStateListening) {
+                  say_ = 0;
+                  app.ToggleChatState();
+              }
+              if (say_ != 0 && up > say_until_) {
+                  say_ = 0;
+                  if (state == kDeviceStateListening) app.ToggleChatState();
+              }
+
+              auto& wifi = WifiManager::GetInstance();
+              const bool online = wifi.IsConnected() && !wifi.IsConfigMode() && state != kDeviceStateWifiConfiguring &&
+                                  state != kDeviceStateStarting && state != kDeviceStateUpgrading;
+              if (!online) {
+                  StopWeb();
+                  return;
+              }
+              if (server_ != nullptr || up < server_retry_) return;
+              server_retry_ = up + 10;
+
+              httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+              config.ctrl_port = 32769;
+              config.stack_size = 6144;
+              config.task_priority = 2;  // ses gorevlerinin altinda
+              config.max_open_sockets = 3;
+              config.max_uri_handlers = 8;
+              config.lru_purge_enable = true;
+              if (httpd_start(&server_, &config) != ESP_OK) {
+                  server_ = nullptr;
+                  ESP_LOGW(TAG, "Panel baslatilamadi");
+                  return;
+              }
+              const struct { const char* uri; httpd_method_t method; esp_err_t (*handler)(httpd_req_t*); } routes[] = {
+                  {"/", HTTP_GET, OnPage},           {"/api/kim", HTTP_GET, OnInfo},
+                  {"/api/giris", HTTP_POST, OnLogin}, {"/api/durum", HTTP_GET, OnStatus},
+                  {"/api/komut", HTTP_POST, OnCommand}, {"/api/konus", HTTP_POST, OnAudio},
+              };
+              for (auto& r : routes) {
+                  httpd_uri_t uri = {};
+                  uri.uri = r.uri;
+                  uri.method = r.method;
+                  uri.handler = r.handler;
+                  httpd_register_uri_handler(server_, &uri);
+              }
+              ESP_LOGI(TAG, "Panel: %s", PanelUrl().c_str());
+          }
+
+          // Ozel baslik sayesinde baska siteler kullanicinin tarayicisindan komut gonderemez.
+          bool NovaFeatures::Allowed(httpd_req_t* req) {
+              char key[48] = {};
+              if (httpd_req_get_hdr_value_str(req, "X-Nova-Anahtar", key, sizeof(key)) == ESP_OK) {
+                  Settings s("nova", false);
+                  if (Same(s.GetString("panel"), key)) return true;
+              }
+              Reply(req, false, "Önce giriş yap.", "401 Unauthorized");
+              return false;
+          }
+
+          esp_err_t NovaFeatures::OnPage(httpd_req_t* req) {
+              httpd_resp_set_type(req, "text/html; charset=utf-8");
+              httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+              httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+              httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");
+              return httpd_resp_send(req, reinterpret_cast<const char*>(kNovaPanel), sizeof(kNovaPanel));
+          }
+
+          esp_err_t NovaFeatures::OnInfo(httpd_req_t* req) {
+              return Send(req, std::string("{\"nova\":1,\"surum\":\"") + kVersion + "\"}");
+          }
+
+          esp_err_t NovaFeatures::OnLogin(httpd_req_t* req) {
+              auto& self = GetInstance();
+              auto root = ReceiveJson(req);
+              const std::string code = Text(root.get(), "kod");
+              if (code.empty()) {  // kodu robotun ekraninda goster
+                  self.show_screen_("panel");
+                  return Reply(req, true, "Kod Nova'nın ekranında.");
+              }
+              self.PanelCode();
+              {
+                  std::lock_guard<std::mutex> lock(self.mutex_);
+                  if (!Same(self.panel_code_, code)) {
+                      if (++self.panel_tries_ >= 5) {
+                          self.panel_tries_ = 0;
+                          self.panel_code_ = SixDigits();
+                          return Reply(req, false, "Çok fazla yanlış deneme. Nova'nın ekranında yeni kod var.", "403 Forbidden");
+                      }
+                      return Reply(req, false, "Kod yanlış. Nova'nın ekranındaki kodu yaz.", "403 Forbidden");
+                  }
+                  self.panel_tries_ = 0;
+                  self.panel_code_ = SixDigits();  // her kod bir kez kullanilir
+              }
+              std::string key;
+              {
+                  Settings s("nova", true);
+                  key = s.GetString("panel");
+                  if (key.empty()) {
+                      key = RandomHex(4);
+                      s.SetString("panel", key);
+                  }
+              }
+              self.show_screen_("yuz");
+              return Send(req, "{\"ok\":true,\"anahtar\":\"" + key + "\"}");
+          }
+
+          std::string NovaFeatures::StatusJson() {
+              auto& board = Board::GetInstance();
+              auto& wifi = WifiManager::GetInstance();
+              std::string token, chat, city;
+              {
+                  Settings s("nova", false);
+                  token = s.GetString("token");
+                  chat = s.GetString("chat");
+                  city = s.GetString("city");
+              }
+              CJsonUniquePtr holder(cJSON_CreateObject());
+              cJSON* root = holder.get();
+              const char* state = "mesgul";
+              switch (Application::GetInstance().GetDeviceState()) {
+                  case kDeviceStateIdle: state = "hazir"; break;
+                  case kDeviceStateConnecting: state = "baglaniyor"; break;
+                  case kDeviceStateListening: state = "dinliyor"; break;
+                  case kDeviceStateSpeaking: state = "konusuyor"; break;
+                  case kDeviceStateActivating: state = "kurulum"; break;
+                  default: break;
+              }
+              cJSON_AddStringToObject(root, "surum", kVersion);
+              cJSON_AddStringToObject(root, "durum", state);
+              cJSON_AddStringToObject(root, "wifi", wifi.GetSsid().c_str());
+              cJSON_AddNumberToObject(root, "sinyal", wifi.GetRssi());
+              cJSON_AddStringToObject(root, "ip", wifi.GetIpAddress().c_str());
+              cJSON_AddNumberToObject(root, "acik", (double)Uptime());
+              if (auto codec = board.GetAudioCodec()) cJSON_AddNumberToObject(root, "ses", codec->output_volume());
+              if (auto light = board.GetBacklight()) cJSON_AddNumberToObject(root, "parlaklik", light->brightness());
+              cJSON_AddStringToObject(root, "sehir", city.c_str());
+
+              std::lock_guard<std::mutex> lock(mutex_);
+              const int64_t now = time(nullptr), up = Uptime();
+              cJSON_AddStringToObject(root, "saat", NovaCore::ClockValid(now) ? NovaCore::HhMm(now).c_str() : "");
+              cJSON_AddStringToObject(root, "hava", weather_report_.c_str());
+              cJSON_AddNumberToObject(root, "odak", core_.FocusLeft(up));
+              cJSON_AddBoolToObject(root, "mola", core_.OnBreak());
+
+              cJSON* tg = cJSON_AddObjectToObject(root, "telegram");
+              const int code = telegram_status_;
+              cJSON_AddStringToObject(tg, "durum", token.empty() ? "yok" : code == 401 || code == 404 ? "hatali"
+                                                   : chat.empty() ? "bekliyor" : "bagli");
+              cJSON_AddStringToObject(tg, "bot", bot_name_.c_str());
+              if (!token.empty() && chat.empty()) {
+                  if (pair_code_.empty()) {
+                      pair_code_ = SixDigits();
+                      pair_tries_ = 0;
+                  }
+                  cJSON_AddStringToObject(tg, "kod", pair_code_.c_str());
+              }
+              cJSON* rs = cJSON_AddArrayToObject(root, "hatirlatmalar");
+              for (auto& r : core_.reminders()) {
+                  cJSON* o = cJSON_CreateObject();
+                  cJSON_AddNumberToObject(o, "id", r.id);
+                  cJSON_AddStringToObject(o, "zaman", NovaCore::When(now, r).c_str());
+                  cJSON_AddStringToObject(o, "metin", r.text.c_str());
+                  cJSON_AddItemToArray(rs, o);
+              }
+              cJSON* hs = cJSON_AddArrayToObject(root, "aliskanliklar");
+              for (auto& h : core_.habits()) {
+                  cJSON* o = cJSON_CreateObject();
+                  cJSON_AddStringToObject(o, "ad", h.name.c_str());
+                  cJSON_AddBoolToObject(o, "bugun", h.last_day == NovaCore::Day(now));
+                  cJSON_AddNumberToObject(o, "seri", h.last_day >= NovaCore::Day(now) - 1 ? h.streak : 0);
+                  cJSON_AddItemToArray(hs, o);
+              }
+              return Print(root);
+          }
+
+          esp_err_t NovaFeatures::OnStatus(httpd_req_t* req) {
+              auto& self = GetInstance();
+              if (!self.Allowed(req)) return ESP_OK;
+              return Send(req, self.StatusJson());
+          }
+
+          // Yaziyi yapay zekaya gonderir; exact ise aynen soylemesini ister.
+          std::string NovaFeatures::Say(const std::string& text, bool exact) {
+              std::string t = NovaCore::Clip(text, 300);
+              if (t.empty()) return "Önce bir şey yaz.";
+              if (!IsIdle()) return "Nova şu an meşgul, birazdan dene.";
+              // Altyapi metni JSON icine oldugu gibi koyuyor.
+              std::string safe;
+              for (char c : t) safe += c == '"' ? '\'' : c == '\\' ? '/' : c;
+              if (exact) {
+                  safe = "Şu metni hiçbir şey eklemeden, aynen ve yalnızca bir kez seslendir: " + safe;
+                  say_until_ = Uptime() + 60;
+                  say_ = 1;
+              } else {
+                  say_ = 0;
+              }
+              Application::GetInstance().WakeWordInvoke(safe);
+              return exact ? "Nova söylüyor." : "Nova cevaplıyor.";
+          }
+
+          std::string NovaFeatures::PanelCommand(const std::string& k, const std::string& m, int n, bool b, bool& ok) {
+              auto& app = Application::GetInstance();
+              auto& board = Board::GetInstance();
+              const int64_t now = time(nullptr);
+              ok = true;
+              if (k == "ses" || k == "parlaklik") {
+                  if (n < 0 || n > 100) n = 50;
+                  if (k == "ses") {
+                      app.Schedule([n]() { Board::GetInstance().GetAudioCodec()->SetOutputVolume(n); });
+                  } else {
+                      if (board.GetBacklight() == nullptr) return "Ekran ışığı ayarlanamıyor.";
+                      app.Schedule([n]() { Board::GetInstance().GetBacklight()->SetBrightness(std::max(n, 5), true); });
+                  }
+                  return "Ayarlandı.";
+              }
+              if (k == "sor") return Say(m, false);
+              if (k == "soyle") return Say(m, true);
+              if (k == "sustur") {
+                  if (stop_) stop_();
+                  say_ = 0;
+                  app.Schedule([]() {
+                      auto& a = Application::GetInstance();
+                      const auto s = a.GetDeviceState();
+                      if (s == kDeviceStateSpeaking || s == kDeviceStateListening) a.ToggleChatState();
+                  });
+                  return "Durduruldu.";
+              }
+              if (k == "ekran") return (ok = show_screen_(m)) ? "Ekran değişti." : "Böyle bir ekran yok.";
+              if (k == "yuz") {
+                  bool found = false;
+                  for (int i = 0; i < NovaFace::kMoodCount; i++) found |= m == NovaFace::MoodName(i);
+                  if (!(ok = found)) return "Böyle bir yüz yok.";
+                  app.Schedule([this, m]() {
+                      if (!IsIdle()) return;
+                      alert_until_ = Uptime() + 8;
+                      show_screen_("yuz");
+                      Board::GetInstance().GetDisplay()->SetEmotion(m.c_str());
+                  });
+                  return "Nova yüzünü değiştirdi.";
+              }
+              if (k == "goster") {
+                  const std::string text = NovaCore::Clip(m, 200);
+                  if (!(ok = !text.empty())) return "Önce bir şey yaz.";
+                  app.Schedule([this, text]() {
+                      if (!IsIdle()) return;
+                      alert_until_ = Uptime() + 30;
+                      show_screen_("yuz");
+                      Application::GetInstance().Alert("Mesaj", text.c_str(), "happy", Lang::Sounds::OGG_POPUP);
+                  });
+                  return "Ekranda gösteriliyor.";
+              }
+              if (k == "hatir_dk") return Run([&] { return core_.AddReminderIn(now, n, m); });
+              if (k == "hatir_saat") {
+                  if (!(ok = n >= 0 && n < 1440)) return "Saat geçersiz.";
+                  return Run([&] { return core_.AddReminderAt(now, n, b, m); });
+              }
+              if (k == "hatir_sil") return Run([&] { return core_.DeleteReminder(n); });
+              if (k == "al_ekle") return Run([&] { return core_.AddHabit(m); });
+              if (k == "al_yap") return Run([&] { return core_.CompleteHabit(now, m); });
+              if (k == "al_sil") return Run([&] { return core_.DeleteHabit(m); });
+              if (k == "odak") return Run([&] { return n == 0 ? core_.StopFocus() : core_.StartFocus(Uptime(), n); });
+              if (k == "telegram") {
+                  const std::string t = NovaCore::Trim(m);
+                  const size_t colon = t.find(':');
+                  ok = t.empty() || (t.size() <= 100 && colon != std::string::npos && colon > 0 && t.size() > colon + 20 &&
+                                     std::all_of(t.begin(), t.end(), [](unsigned char c) {
+                                         return isalnum(c) || c == ':' || c == '_' || c == '-';
+                                     }));
+                  if (!ok) return "Anahtar 123456789:AAH... biçiminde olmalı.";
+                  {
+                      Settings s("nova", true);
+                      s.SetString("token", t);
+                      s.SetString("chat", "");
+                  }
+                  std::lock_guard<std::mutex> lock(mutex_);
+                  telegram_status_ = 0;
+                  bot_name_.clear();
+                  pair_code_.clear();
+                  outbox_.clear();
+                  return t.empty() ? "Telegram bağlantısı kaldırıldı." : "Anahtar kaydedildi, bot kontrol ediliyor.";
+              }
+              if (k == "telegram_dene") {
+                  Settings s("nova", false);
+                  if (!(ok = !s.GetString("chat").empty())) return "Önce Telegram'ı bağla.";
+                  Notify("Merhaba! Ben Nova, bağlantımız çalışıyor.");
+                  return "Deneme mesajı gönderiliyor.";
+              }
+              if (k == "sehir") {
+                  Settings s("nova", true);
+                  s.SetString("city", NovaCore::Clip(m, 60));
+                  if (NovaCore::Trim(m).empty()) {
+                      std::lock_guard<std::mutex> lock(mutex_);
+                      temperature_.clear();
+                      weather_.clear();
+                      weather_report_.clear();
+                      weather_city_.clear();
+                  }
+                  return "Şehir kaydedildi.";
+              }
+              if (k == "cihazlar") {
+                  Settings s("nova", true);
+                  s.SetString("panel", RandomHex(4));
+                  return "Bağlı bütün telefonlar çıkarıldı.";
+              }
+              if (k == "wifi") {
+                  pending_ = 1;
+                  return "Nova Wi-Fi kurulumuna geçiyor.";
+              }
+              if (k == "yeniden") {
+                  pending_ = 2;
+                  return "Nova yeniden başlıyor.";
+              }
+              ok = false;
+              return "Bilinmeyen komut.";
+          }
+
+          esp_err_t NovaFeatures::OnCommand(httpd_req_t* req) {
+              auto& self = GetInstance();
+              if (!self.Allowed(req)) return ESP_OK;
+              auto root = ReceiveJson(req);
+              if (!root) return Reply(req, false, "İstek okunamadı.", "400 Bad Request");
+              const cJSON* n = cJSON_GetObjectItem(root.get(), "n");
+              const int number = cJSON_IsNumber(n) ? n->valueint : 0;
+              bool ok = true;
+              const std::string text = self.PanelCommand(Text(root.get(), "k"), Text(root.get(), "m"), number,
+                                                         cJSON_IsTrue(cJSON_GetObjectItem(root.get(), "b")) != 0, ok);
+              return Reply(req, ok, text);
+          }
+
+          // Govde: ham ses, 24 kHz 16 bit mono.
+          esp_err_t NovaFeatures::OnAudio(httpd_req_t* req) {
+              auto& self = GetInstance();
+              if (!self.Allowed(req)) return ESP_OK;
+              const size_t size = req->content_len & ~(size_t)1;
+              if (size < 480 || req->content_len > kMaxAudio) return Reply(req, false, "Metin çok uzun, kısaltıp dene.", "413 Payload Too Large");
+              if (!self.play_ || !IsIdle()) return Reply(req, false, "Nova şu an meşgul, birazdan dene.", "409 Conflict");
+              auto pcm = static_cast<int16_t*>(heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+              if (pcm == nullptr) return Reply(req, false, "Bellek yetmedi.", "507 Insufficient Storage");
+              if (!Receive(req, reinterpret_cast<char*>(pcm), size)) {
+                  heap_caps_free(pcm);
+                  return ESP_FAIL;
+              }
+              if (!self.play_(pcm, size / 2)) {
+                  heap_caps_free(pcm);
+                  return Reply(req, false, "Nova zaten konuşuyor.", "409 Conflict");
+              }
+              return Reply(req, true, "Nova söylüyor.");
           }
           NOVA_EOF
 
@@ -1786,6 +2338,8 @@ jobs:
           #include <esp_lcd_panel_vendor.h>
           #include <esp_heap_caps.h>
           #include <esp_timer.h>
+          #include <freertos/FreeRTOS.h>
+          #include <freertos/task.h>
           #include <algorithm>
           #include <atomic>
           #include <string>
@@ -1801,6 +2355,26 @@ jobs:
                   const int64_t i = (esp_timer_get_time() - play_start_.load()) / 20000;
                   return i >= 0 && i < parts_.load() ? part_[i].load() / 255.0f : 0;
               }
+              // Telefondan gelen sesi ayri gorevde calar; pcm'i kendisi birakir.
+              bool Play(int16_t* pcm, int samples) {
+                  if (playing_.exchange(true)) return false;
+                  pcm_ = pcm;
+                  pcm_samples_ = samples;
+                  stop_ = false;
+                  if (xTaskCreate([](void* self) { static_cast<NovaCodec*>(self)->PlayTask(); }, "nova_say", 4096, this, 4,
+                                  nullptr) != pdPASS) {
+                      playing_ = false;
+                      return false;
+                  }
+                  return true;
+              }
+              void Stop() { stop_ = true; }
+              bool Talking() const { return talking_; }
+              // Calarken ses guc zamanlayicisi cikisi kapatmasin.
+              void EnableOutput(bool enable) override {
+                  if (enable || !playing_) NoAudioCodecSimplex::EnableOutput(enable);
+              }
+
               float MicLevel() const { return mic_.load() / 255.0f; }
 
           protected:
@@ -1820,6 +2394,27 @@ jobs:
               }
 
           private:
+              std::atomic<bool> playing_ = false, talking_ = false, stop_ = false;
+              int16_t* pcm_ = nullptr;
+              int pcm_samples_ = 0;
+
+              void PlayTask() {
+                  auto& app = Application::GetInstance();
+                  app.PlaySound(Lang::Sounds::OGG_POPUP);  // kisa uyari; cikisi da acar
+                  vTaskDelay(pdMS_TO_TICKS(700));
+                  const int chunk = output_sample_rate_ * 60 / 1000;
+                  talking_ = true;
+                  for (int i = 0; i < pcm_samples_ && !stop_ && app.GetDeviceState() == kDeviceStateIdle; i += chunk) {
+                      if (!output_enabled()) EnableOutput(true);
+                      Write(pcm_ + i, std::min(chunk, pcm_samples_ - i));
+                  }
+                  talking_ = false;
+                  heap_caps_free(pcm_);
+                  pcm_ = nullptr;
+                  playing_ = false;
+                  vTaskDelete(nullptr);
+              }
+
               static constexpr int kParts = 8;
               std::atomic<uint8_t> part_[kParts] = {}, mic_ = 0;
               std::atomic<int> parts_ = 0;
@@ -1903,8 +2498,8 @@ jobs:
               void NextScreen() { screen_ = (screen_ + 1) % kScreenCount; }
 
           private:
-              enum Screen { kFace, kClock, kWeather, kHabits, kScreenCount };
-              static constexpr const char* kScreenNames[kScreenCount] = {"yuz", "saat", "hava", "aliskanlik"};
+              enum Screen { kFace, kClock, kWeather, kHabits, kPanel, kScreenCount };
+              static constexpr const char* kScreenNames[kScreenCount] = {"yuz", "saat", "hava", "aliskanlik", "panel"};
               static constexpr int kFrameMs = 33;
               NovaFace face_;
               NovaCodec* codec_ = nullptr;
@@ -1918,7 +2513,7 @@ jobs:
               // LVGL gorevinde, her karede bir.
               void Refresh() {
                   const bool idle = Application::GetInstance().GetDeviceState() == kDeviceStateIdle;
-                  const int wanted = idle ? screen_.load() : (int)kFace;
+                  const int wanted = idle && !Talking() ? screen_.load() : (int)kFace;
                   if (wanted != shown_ || --countdown_ <= 0) {
                       shown_ = wanted;
                       countdown_ = 15;
@@ -1949,7 +2544,7 @@ jobs:
                   std::string big, text;
                   if (idle && !message) {
                       const NovaView v = NovaFeatures::GetInstance().View();
-                      if (v.focus_left > 0 && shown_ == kFace) {
+                      if (v.focus_left > 0 && shown_ == kFace && !Talking()) {
                           char b[24];
                           snprintf(b, sizeof(b), "%02d:%02d", v.focus_left / 60, v.focus_left % 60);
                           big = b;
@@ -1963,6 +2558,9 @@ jobs:
                       } else if (shown_ == kHabits) {
                           big = std::to_string(v.habits_done) + "/" + std::to_string(v.habits_total);
                           text = v.habits_total ? v.habits : "Alışkanlık yok";
+                      } else if (shown_ == kPanel) {
+                          big = NovaFeatures::GetInstance().PanelCode();
+                          text = "Panel kodu\n" + NovaFeatures::GetInstance().PanelUrl();
                       }
                   }
                   if (big.empty()) {
@@ -1978,7 +2576,10 @@ jobs:
                   lv_obj_remove_flag(info_, LV_OBJ_FLAG_HIDDEN);
               }
 
-              static NovaFace::Mode CurrentMode() {
+              bool Talking() const { return codec_ != nullptr && codec_->Talking(); }
+
+              NovaFace::Mode CurrentMode() const {
+                  if (Talking()) return NovaFace::kSpeaking;
                   switch (Application::GetInstance().GetDeviceState()) {
                       case kDeviceStateListening: return NovaFace::kListening;
                       case kDeviceStateSpeaking: return NovaFace::kSpeaking;
@@ -2040,13 +2641,15 @@ jobs:
                   talk_button_.OnClick([this]() {
                       auto& app = Application::GetInstance();
                       if (app.GetDeviceState() == kDeviceStateStarting) {
-                          EnterWifiConfigMode();
+                          NovaFeatures::GetInstance().EnterWifiSetup();
                           return;
                       }
                       app.ToggleChatState();
                   });
                   talk_button_.OnDoubleClick([this]() { display_->NextScreen(); });
-                  volume_up_button_.OnLongPress([this]() { EnterWifiConfigMode(); });  // ayar sayfasi
+                  volume_up_button_.OnLongPress([]() {  // Wi-Fi kurulumu
+                      Application::GetInstance().Schedule([]() { NovaFeatures::GetInstance().EnterWifiSetup(); });
+                  });
                   volume_up_button_.OnClick([this]() { ChangeVolume(10); });
                   volume_down_button_.OnClick([this]() { ChangeVolume(-10); });
               }
@@ -2060,6 +2663,9 @@ jobs:
                   display_->SetCodec(static_cast<NovaCodec*>(GetAudioCodec()));
                   InitializeButtons();
                   GetBacklight()->RestoreBrightness();
+                  auto codec = static_cast<NovaCodec*>(GetAudioCodec());
+                  NovaFeatures::GetInstance().SetPlayer([codec](int16_t* pcm, int n) { return codec->Play(pcm, n); },
+                                                        [codec]() { codec->Stop(); });
                   NovaFeatures::GetInstance().Start([this](const std::string& name) { return display_->ShowScreen(name); });
               }
 
@@ -2082,7 +2688,228 @@ jobs:
           DECLARE_BOARD(NovaRobot);
           NOVA_EOF
 
+          cat > main/boards/nova-robot/nova_panel.html <<'NOVA_EOF'
+          <!doctype html>
+          <html lang="tr">
+          <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+          <meta name="theme-color" content="#07090e">
+          <title>Nova</title>
+          <style>
+          :root{--bg:#07090e;--kart:#10151f;--kart2:#18202d;--cizgi:#232e3f;--yazi:#eef3fa;--soluk:#9aa8bc;--t:#3ddcf5;--koyu:#04191e;--kirmizi:#ff7b87;--yesil:#5fe0a0}
+          *{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+          [hidden]{display:none!important}
+          body{background:var(--bg);color:var(--yazi);font:16px/1.45 system-ui,-apple-system,Roboto,sans-serif;padding-bottom:calc(92px + env(safe-area-inset-bottom));max-width:560px;margin:auto}
+          button,input,textarea,select{font:inherit;color:inherit}
+          button{border:0;background:none;cursor:pointer}
+          :focus-visible{outline:2px solid var(--t);outline-offset:2px}
+          .ust{display:flex;align-items:center;gap:14px;padding:calc(14px + env(safe-area-inset-top)) 20px 12px;position:sticky;top:0;background:var(--bg);z-index:3}
+          .ust h1{font-size:22px;font-weight:650;letter-spacing:-.02em;line-height:1.15}
+          .ust p{font-size:14px;color:var(--soluk);display:flex;align-items:center;gap:7px}
+          .nokta{width:8px;height:8px;border-radius:50%;background:var(--soluk)}.nokta.ok{background:var(--yesil)}.nokta.is{background:var(--t)}.nokta.yok{background:var(--kirmizi)}
+          .yuz{background-image:url(data:image/webp;base64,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);background-size:700% 300%;background-color:#000;border-radius:16px;flex:none}
+          .ust .yuz{width:54px;height:54px;border:1px solid var(--cizgi)}
+          main{padding:6px 16px 0}
+          section{background:var(--kart);border:1px solid var(--cizgi);border-radius:20px;padding:18px;margin-bottom:14px}
+          h2{font-size:17px;font-weight:620;letter-spacing:-.01em;margin-bottom:4px}
+          .alt{font-size:14px;color:var(--soluk);margin-bottom:14px}
+          textarea,input[type=text],input[type=password],input[type=time],input[type=number],select{width:100%;background:var(--kart2);border:1px solid var(--cizgi);border-radius:14px;padding:13px 14px;min-height:50px;outline:0;color-scheme:dark}
+          textarea{resize:none;min-height:104px;display:block}
+          textarea:focus,input:focus,select:focus{border-color:var(--t)}
+          ::placeholder{color:#8292a8}
+          .dg{min-height:50px;border-radius:14px;padding:0 18px;font-weight:600;background:var(--kart2);border:1px solid var(--cizgi);display:inline-flex;align-items:center;justify-content:center;gap:9px;text-decoration:none;color:var(--yazi)}
+          .dg.ana{background:var(--t);color:var(--koyu);border-color:var(--t)}
+          .dg.tam{width:100%}.dg.kir{color:var(--kirmizi)}.dg:active{opacity:.75}.dg:disabled{opacity:.45}
+          .sira{display:flex;gap:10px;margin-top:12px}.sira>*{flex:1;min-width:0}
+          .hizli{display:flex;gap:8px;overflow-x:auto;margin:12px -18px 0;padding:0 18px;scrollbar-width:none}.hizli::-webkit-scrollbar{display:none}
+          .hap{flex:none;min-height:44px;padding:0 16px;border-radius:22px;background:var(--kart2);border:1px solid var(--cizgi);font-size:15px}
+          .sec{display:flex;background:var(--kart2);border-radius:14px;padding:4px;border:1px solid var(--cizgi)}
+          .sec button{flex:1;min-height:44px;border-radius:11px;font-size:15px;color:var(--soluk);padding:0 4px}
+          .sec button[aria-pressed=true]{background:#2a3850;color:var(--yazi);font-weight:600}
+          .kay{display:grid;grid-template-columns:1fr auto;gap:6px 12px;align-items:center;margin-top:16px}
+          .kay label{font-size:15px}.kay output{font-size:15px;color:var(--soluk);font-variant-numeric:tabular-nums}
+          input[type=range]{grid-column:1/-1;width:100%;height:36px;appearance:none;-webkit-appearance:none;background:none;--d:50%}
+          input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:4px;background:linear-gradient(90deg,var(--t) var(--d),#2a3548 var(--d))}
+          input[type=range]::-moz-range-track{height:8px;border-radius:4px;background:#2a3548}
+          input[type=range]::-moz-range-progress{height:8px;border-radius:4px;background:var(--t)}
+          input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;border-radius:50%;background:#fff;margin-top:-10px}
+          input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;background:#fff;border:0}
+          .izgara{align-items:start;display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+          .izgara button{font-size:14px;color:var(--soluk);padding:0 0 6px;border-radius:18px}
+          .izgara .yuz{display:block;width:100%;aspect-ratio:1;border:1px solid var(--cizgi);margin-bottom:7px}
+          .izgara button:active .yuz,.izgara .son .yuz{border-color:var(--t)}
+          .liste{list-style:none;padding:0}.liste li{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--cizgi);overflow-wrap:anywhere}
+          .liste li:first-child{border:0}.liste div{flex:1;min-width:0}.liste small{display:block;color:var(--soluk);font-size:14px}
+          .ik{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;flex:none;color:var(--soluk)}
+          .tik{border:1.5px solid #3b4b64;border-radius:50%;width:36px;height:36px;margin:4px;color:transparent}.tik.v{background:var(--t);border-color:var(--t);color:var(--koyu)}
+          svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+          nav{position:fixed;left:0;right:0;bottom:0;background:#0b0f17;border-top:1px solid var(--cizgi);padding:6px 8px calc(6px + env(safe-area-inset-bottom));z-index:4}
+          nav div{display:flex;max-width:560px;margin:auto}
+          nav button{flex:1;min-height:56px;font-size:13px;color:var(--soluk);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border-radius:14px}
+          nav button[aria-current=page]{color:var(--t)}
+          #bilgi{position:fixed;left:16px;right:16px;bottom:calc(88px + env(safe-area-inset-bottom));max-width:528px;margin:auto;background:#e9f7fb;color:#08222a;border-radius:14px;padding:13px 16px;font-weight:550;opacity:0;transform:translateY(12px);transition:.2s;pointer-events:none;z-index:9}
+          #bilgi.ac{opacity:1;transform:none}#bilgi.hata{background:#ffd9dd;color:#4c0d15}
+          ol{padding-left:22px;margin-bottom:14px}ol li{margin-bottom:6px}
+          .kod{font-size:34px;letter-spacing:.3em;text-align:center;font-variant-numeric:tabular-nums}
+          .giris{min-height:80vh;display:flex;flex-direction:column;justify-content:center;gap:16px;text-align:center;padding:24px}
+          .giris .yuz{width:150px;height:150px;border-radius:34px;margin:0 auto 6px;border:1px solid var(--cizgi)}.giris h1{font-size:27px;letter-spacing:-.02em}.giris p{color:var(--soluk)}
+          .odak{font-size:52px;font-weight:600;letter-spacing:-.03em;text-align:center;font-variant-numeric:tabular-nums;color:var(--t);margin:4px 0 10px}
+          .onay{display:flex;align-items:center;gap:12px;min-height:44px;margin-top:10px}.onay input{width:22px;height:22px;accent-color:var(--t)}
+          .bil{display:flex;justify-content:space-between;gap:16px;padding:9px 0;border-top:1px solid var(--cizgi);font-size:15px}.bil span{color:var(--soluk)}.bil:first-of-type{border:0}
+          @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+          </style>
+          </head>
+          <body>
+          <div id="giris" class="giris" hidden>
+            <div class="yuz" data-y="happy"></div>
+            <h1>Nova’ya bağlan</h1>
+            <p>Nova’nın ekranında çıkan 6 haneli kodu yaz.</p>
+            <form id="gform">
+              <input class="kod" id="kod" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="6 haneli kod" placeholder="······">
+              <div class="sira"><button class="dg ana">Bağlan</button></div>
+            </form>
+            <button class="dg" id="kodgoster">Kodu ekranda göster</button>
+          </div>
+
+          <div id="uyg" hidden>
+          <header class="ust"><div class="yuz" id="ustyuz" data-y="neutral"></div><div><h1>Nova</h1><p role="status"><span class="nokta" id="nokta"></span><span id="durum">Bağlanıyor</span></p></div></header>
+          <main>
+          <div data-s="konus">
+            <section><h2>Nova konuşsun</h2><p class="alt" id="konusalt"></p>
+              <textarea id="yazi" maxlength="300" aria-label="Nova’nın söyleyeceği yazı" placeholder="Örneğin: Yemek hazır, herkes sofraya!"></textarea>
+              <div class="sira"><button class="dg ana" id="soyle"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM17 9a4 4 0 0 1 0 6"/></svg>Söyle</button><button class="dg" id="sor">Nova’ya sor</button></div>
+              <div class="hizli" id="hizli"></div>
+              <div class="sira"><button class="dg" id="goster">Ekranda göster</button><button class="dg" id="sustur">Sustur</button></div>
+            </section>
+            <section id="sesayar" hidden><h2>Nova’nın sesi</h2><p class="alt">Telefonundaki Türkçe ses kullanılır.</p>
+              <div class="kay"><label for="ton">İncelik</label><output id="tono"></output><input type="range" id="ton" min="60" max="180" step="5"></div>
+              <div class="kay"><label for="hiz">Hız</label><output id="hizo"></output><input type="range" id="hiz" min="60" max="160" step="5"></div>
+            </section>
+            <section><h2>Ses ve ışık</h2>
+              <div class="kay"><label for="ses">Ses</label><output id="seso"></output><input type="range" id="ses" min="0" max="100" step="5"></div>
+              <div class="kay"><label for="parlaklik">Ekran parlaklığı</label><output id="parlakliko"></output><input type="range" id="parlaklik" min="5" max="100" step="5"></div>
+            </section>
+          </div>
+          <div data-s="yuz" hidden>
+            <section><h2>Yüz ifadesi</h2><p class="alt">Dokun, Nova birkaç saniye o yüzü yapsın.</p><div class="izgara" id="yuzler"></div></section>
+            <section><h2>Bekleme ekranı</h2><p class="alt">Nova boştayken ne göstersin?</p><div class="sec" id="ekranlar"><button data-e="yuz">Yüz</button><button data-e="saat">Saat</button><button data-e="hava">Hava</button><button data-e="aliskanlik">Alışkanlık</button></div></section>
+          </div>
+          <div data-s="plan" hidden>
+            <section><h2>Hatırlatmalar</h2><ul class="liste" id="hatirlar"></ul>
+              <form id="hform"><div class="sec" style="margin:10px 0"><button type="button" data-h="dk" aria-pressed="true">Dakika sonra</button><button type="button" data-h="saat" aria-pressed="false">Saatte</button></div>
+              <div class="sira"><input id="hdk" type="number" inputmode="numeric" min="1" max="43200" value="10" aria-label="Kaç dakika sonra"><input id="hsaat" type="time" value="09:00" aria-label="Saat" hidden></div>
+              <div class="sira"><input id="hmetin" type="text" maxlength="60" placeholder="Ne hatırlatayım?" aria-label="Hatırlatma metni"></div>
+              <label class="onay" id="hgunl" hidden><input type="checkbox" id="hgun">Her gün tekrarla</label>
+              <div class="sira"><button class="dg ana">Hatırlatma ekle</button></div></form>
+            </section>
+            <section><h2>Alışkanlıklar</h2><ul class="liste" id="aliskanlar"></ul>
+              <form class="sira" id="aform"><input id="ametin" type="text" maxlength="30" placeholder="Yeni alışkanlık" aria-label="Yeni alışkanlık"><button class="dg" style="flex:none">Ekle</button></form>
+            </section>
+            <section><h2>Odaklanma</h2><div id="odakvar" hidden><div class="odak" id="odaksure"></div><button class="dg tam" id="odakdur">Durdur</button></div>
+              <div id="odakyok"><p class="alt">Süre bitince Nova haber verir ve 5 dakika mola başlatır.</p><div class="sira" style="margin:0"><button class="dg" data-o="15">15 dk</button><button class="dg ana" data-o="25">25 dk</button><button class="dg" data-o="45">45 dk</button></div></div>
+            </section>
+          </div>
+          <div data-s="ayar" hidden>
+            <section><h2>Telegram</h2>
+              <div id="tgyok"><p class="alt">Evde değilken de Nova’ya yazabilirsin.</p><ol><li>Telegram’da <a href="https://t.me/BotFather" target="_blank" style="color:var(--t)">BotFather</a>’ı aç, /newbot yaz.</li><li>Botuna bir ad ver. Sana uzun bir anahtar verir.</li><li>Anahtarı kopyalayıp buraya yapıştır.</li></ol>
+                <form id="tgform"><input id="tgtoken" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="123456789:AAH…" aria-label="Bot anahtarı"><div class="sira"><button class="dg ana">Kaydet</button></div></form></div>
+              <div id="tgbekle" hidden><p class="alt">Son adım: Telegram’ı aç ve Başlat’a dokun.</p><a class="dg ana tam" id="tgac" target="_blank">Telegram’ı aç</a><p class="alt" style="margin:12px 0 0">Olmazsa botuna şunu yaz: <b id="tgkod" style="color:var(--yazi)"></b></p></div>
+              <div id="tgbagli" hidden><p class="alt"><span id="tgad"></span> ile bağlı.</p><div class="sira"><button class="dg" id="tgdene">Deneme mesajı</button></div></div>
+              <p class="alt" id="tghata" style="color:var(--kirmizi)" hidden>Telegram bu anahtarı kabul etmedi. Kaldırıp yenisini gir.</p>
+              <button class="dg kir tam" id="tgkes" style="margin-top:12px" hidden>Telegram bağlantısını kaldır</button>
+            </section>
+            <section><h2>Hava durumu</h2><p class="alt" id="havaalt"></p><form class="sira" id="sform" style="margin:0"><input id="sehir" type="text" maxlength="40" placeholder="Şehir" aria-label="Şehir"><button class="dg" style="flex:none">Kaydet</button></form></section>
+            <section><h2>Yapay zekâ</h2><p class="alt">Nova’nın karakterini, dilini ve sohbet sesini hesabından ayarlarsın.</p><a class="dg tam" href="https://xiaozhi.me" target="_blank">xiaozhi.me’yi aç</a></section>
+            <section><h2>Nova</h2><div id="bilgiler"></div><div class="sira"><button class="dg" id="wifi">Wi-Fi değiştir</button><button class="dg" id="yeniden">Yeniden başlat</button></div><button class="dg kir tam" id="cihazlar" style="margin-top:10px">Bağlı telefonları çıkar</button></section>
+          </div>
+          </main>
+          <nav aria-label="Bölümler"><div>
+          <button data-t="konus" aria-current="page"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>Konuş</button>
+          <button data-t="yuz"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.500 14.500a4.500 4.500 0 0 0 7 0M9 9.500v.01M15 9.500v.01"/></svg>Yüz</button>
+          <button data-t="plan"><svg viewBox="0 0 24 24"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg>Plan</button>
+          <button data-t="ayar"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Ayarlar</button>
+          </div></nav>
+          </div>
+          <div id="bilgi" role="status" aria-live="polite"></div>
+          <script>
+          const $=i=>document.getElementById(i),A=window.NovaApp||null;
+          const Y=['neutral','happy','laughing','funny','sad','angry','crying','loving','embarrassed','surprised','shocked','thinking','winking','cool','relaxed','delicious','kissy','confident','sleepy','silly','confused'];
+          const YA=['Sakin','Mutlu','Kahkaha','Komik','Üzgün','Kızgın','Ağlayan','Aşık','Utangaç','Şaşkın','Şokta','Düşünen','Göz kırpan','Havalı','Huzurlu','Lezzetli','Öpücük','Kendinden emin','Uykulu','Çılgın','Kafası karışık'];
+          const HZ=['Merhaba, hoş geldin!','Yemek hazır!','Aferin sana!','İyi geceler.','Kalkma vakti!'];
+          let anahtar='',d={},tut={},kacis=0;
+          const oku=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}},yazSakla=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+          function yuzKoy(e,ad){const i=Math.max(0,Y.indexOf(ad));e.style.backgroundPosition=(i%7)/6*100+'% '+Math.floor(i/7)/2*100+'%'}
+          let bz;function bildir(m,hata){const b=$('bilgi');b.textContent=m;b.className='ac'+(hata?' hata':'');clearTimeout(bz);bz=setTimeout(()=>b.className=hata?'hata':'',hata?4500:2600)}
+          async function iste(yol,govde){const c=new AbortController(),z=setTimeout(()=>c.abort(),8000);
+            try{const r=await fetch(yol,{method:govde?'POST':'GET',headers:{'X-Nova-Anahtar':anahtar,...(govde?{'Content-Type':'application/json'}:{})},body:govde?JSON.stringify(govde):undefined,signal:c.signal});
+              const j=await r.json();if(r.status==401){girisAc();throw 0}return j}finally{clearTimeout(z)}}
+          async function komut(k,o={},sessiz){try{const r=await iste('/api/komut',{k,...o});if(!sessiz||!r.ok)bildir(r.mesaj,!r.ok);setTimeout(yenile,350);return r.ok}catch(e){if(e!==0)bildir('Nova’ya ulaşılamadı.',1);return false}}
+          function girisAc(){$('uyg').hidden=true;$('giris').hidden=false}
+          function uygAc(){$('giris').hidden=true;$('uyg').hidden=false;yenile()}
+          $('kodgoster').onclick=async()=>{try{const r=await iste('/api/giris',{kod:''});bildir(r.mesaj)}catch(e){bildir('Nova’ya ulaşılamadı.',1)}};
+          $('gform').onsubmit=async e=>{e.preventDefault();const kod=$('kod').value.replace(/\D/g,'');if(kod.length!=6)return bildir('Kod 6 haneli olmalı.',1);
+            try{const r=await iste('/api/giris',{kod});if(!r.ok){$('kod').value='';return bildir(r.mesaj,1)}anahtar=r.anahtar;yazSakla('nova',anahtar);uygAc()}catch(e){bildir('Nova’ya ulaşılamadı.',1)}};
+          document.querySelectorAll('[data-y]').forEach(e=>yuzKoy(e,e.dataset.y));
+          document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-t]').forEach(x=>x.removeAttribute('aria-current'));b.setAttribute('aria-current','page');document.querySelectorAll('[data-s]').forEach(s=>s.hidden=s.dataset.s!=b.dataset.t);scrollTo(0,0)});
+          HZ.forEach(t=>{const b=document.createElement('button');b.className='hap';b.textContent=t;b.onclick=()=>{$('yazi').value=t;soyle()};$('hizli').append(b)});
+          Y.forEach((y,i)=>{const b=document.createElement('button'),f=document.createElement('span');f.className='yuz';yuzKoy(f,y);b.append(f,YA[i]);b.onclick=()=>{document.querySelectorAll('#yuzler .son').forEach(x=>x.classList.remove('son'));b.classList.add('son');komut('yuz',{m:y},1)};$('yuzler').append(b)});
+          $('konusalt').textContent=A?'Yazdığını aynen söyler.':'Yazdığını yapay zekâ kendi sesiyle söyler.';
+          $('sesayar').hidden=!A;
+          function surgu(id,bit,yazdir){const e=$(id),c=()=>{e.style.setProperty('--d',(e.value-e.min)/(e.max-e.min)*100+'%');$(id+'o').textContent=yazdir?yazdir(e.value):e.value};e.oninput=()=>{tut[id]=Date.now();c()};e.onchange=()=>{tut[id]=Date.now();bit&&bit(+e.value)};e.ayarla=v=>{if(v!=null&&Date.now()-(tut[id]||0)>3000){e.value=v;c()}};return e}
+          surgu('ses',n=>komut('ses',{n},1));surgu('parlaklik',n=>komut('parlaklik',{n},1));
+          surgu('ton',v=>yazSakla('ton',v),v=>'%'+v).ayarla(oku('ton')||130);surgu('hiz',v=>yazSakla('hiz',v),v=>'%'+v).ayarla(oku('hiz')||100);
+          window.novaSonuc=(ok,m)=>{$('soyle').disabled=false;bildir(m,!ok)};
+          function soyle(){const t=$('yazi').value.trim();if(!t)return bildir('Önce bir şey yaz.',1);
+            if(A){$('soyle').disabled=true;A.soyle(t,$('hiz').value/100,$('ton').value/100,anahtar)}else komut('soyle',{m:t})}
+          $('soyle').onclick=soyle;
+          $('sor').onclick=()=>komut('sor',{m:$('yazi').value});
+          $('goster').onclick=()=>komut('goster',{m:$('yazi').value});
+          $('sustur').onclick=()=>komut('sustur');
+          $('ekranlar').querySelectorAll('button').forEach(b=>b.onclick=async()=>{if(await komut('ekran',{m:b.dataset.e}))$('ekranlar').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x==b))});
+          let hk='dk';$('hform').querySelectorAll('[data-h]').forEach(b=>b.onclick=()=>{hk=b.dataset.h;$('hform').querySelectorAll('[data-h]').forEach(x=>x.setAttribute('aria-pressed',x==b));$('hdk').hidden=hk!='dk';$('hsaat').hidden=$('hgunl').hidden=hk!='saat'});
+          $('hform').onsubmit=async e=>{e.preventDefault();const m=$('hmetin').value.trim();if(!m)return bildir('Ne hatırlatacağımı yaz.',1);let ok;
+            if(hk=='dk')ok=await komut('hatir_dk',{n:+$('hdk').value,m});else{const[s,dk]=$('hsaat').value.split(':');if(dk==null)return bildir('Saati seç.',1);ok=await komut('hatir_saat',{n:s*60+ +dk,m,b:$('hgun').checked})}if(ok)$('hmetin').value=''};
+          $('aform').onsubmit=async e=>{e.preventDefault();if(await komut('al_ekle',{m:$('ametin').value}))$('ametin').value=''};
+          document.querySelectorAll('[data-o]').forEach(b=>b.onclick=()=>komut('odak',{n:+b.dataset.o}));$('odakdur').onclick=()=>komut('odak',{n:0});
+          $('tgform').onsubmit=async e=>{e.preventDefault();const m=$('tgtoken').value.trim();if(!m)return bildir('Anahtarı yapıştır.',1);if(await komut('telegram',{m}))$('tgtoken').value=''};
+          $('tgdene').onclick=()=>komut('telegram_dene');
+          $('tgkes').onclick=()=>confirm('Telegram bağlantısı kaldırılsın mı?')&&komut('telegram',{m:''});
+          $('sform').onsubmit=e=>{e.preventDefault();tut.sehir=0;$('sehir').blur();komut('sehir',{m:$('sehir').value})};
+          $('wifi').onclick=()=>confirm('Nova bu ağdan ayrılır ve kurulum ağını açar. Devam edilsin mi?')&&komut('wifi');
+          $('yeniden').onclick=()=>confirm('Nova yeniden başlasın mı?')&&komut('yeniden');
+          $('cihazlar').onclick=()=>confirm('Bu telefon dahil hepsi çıkar, yeniden kod gerekir. Devam edilsin mi?')&&komut('cihazlar');
+          const svg=p=>'<svg viewBox="0 0 24 24">'+p+'</svg>',COP=svg('<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>'),TIK=svg('<path d="M6 12.500l4 4 8-9"/>');
+          function satir(ul,once,ad,alt,sil){const li=document.createElement('li'),dv=document.createElement('div'),sm=document.createElement('small'),c=document.createElement('button');dv.textContent=ad;sm.textContent=alt;dv.append(sm);c.className='ik';c.innerHTML=COP;c.setAttribute('aria-label','Sil: '+ad);c.onclick=sil;if(once)li.append(once);li.append(dv,c);ul.append(li)}
+          function bos(ul,t){const li=document.createElement('li');li.textContent=t;li.style.color='var(--soluk)';ul.append(li)}
+          const DU={hazir:['Hazır','ok','neutral'],dinliyor:['Dinliyor','is','surprised'],konusuyor:['Konuşuyor','is','happy'],baglaniyor:['Düşünüyor','is','thinking'],kurulum:['Hesaba eklenmeyi bekliyor','is','thinking'],mesgul:['Meşgul','is','thinking']};
+          let eski='';
+          function ciz(){const u=DU[d.durum]||DU.mesgul;$('durum').textContent=u[0];$('nokta').className='nokta '+u[1];yuzKoy($('ustyuz'),u[2]);
+            $('ses').ayarla(d.ses);$('parlaklik').ayarla(d.parlaklik);
+            if(document.activeElement!=$('sehir'))$('sehir').value=d.sehir;$('havaalt').textContent=d.hava||(d.sehir?'Hava durumu alınıyor.':'Şehrini yaz, Nova ekranda göstersin.');
+            $('odakvar').hidden=!d.odak;$('odakyok').hidden=!!d.odak;if(d.odak)$('odaksure').textContent=(d.mola?'Mola ':'')+String(Math.floor(d.odak/60)).padStart(2,0)+':'+String(d.odak%60).padStart(2,0);
+            const t=d.telegram;$('tgyok').hidden=t.durum!='yok';$('tgbekle').hidden=t.durum!='bekliyor';$('tgbagli').hidden=t.durum!='bagli';$('tghata').hidden=t.durum!='hatali';$('tgkes').hidden=t.durum=='yok';
+            $('tgad').textContent=t.bot?'@'+t.bot:'Telegram';$('tgkod').textContent='/esle '+(t.kod||'');const ac=$('tgac');ac.style.opacity=t.bot?1:.45;if(t.bot)ac.href='https://t.me/'+t.bot+'?start='+t.kod;else ac.removeAttribute('href');
+            const yeni=JSON.stringify([d.hatirlatmalar,d.aliskanliklar]);if(yeni!=eski){eski=yeni;
+              const h=$('hatirlar');h.textContent='';d.hatirlatmalar.forEach(r=>satir(h,null,r.metin,r.zaman,()=>komut('hatir_sil',{n:r.id})));if(!d.hatirlatmalar.length)bos(h,'Henüz hatırlatma yok.');
+              const a=$('aliskanlar');a.textContent='';d.aliskanliklar.forEach(x=>{const b=document.createElement('button');b.className='ik tik'+(x.bugun?' v':'');b.innerHTML=TIK;b.setAttribute('aria-label',x.ad+(x.bugun?': bugün yapıldı':': bugün yapıldı işaretle'));b.onclick=()=>komut('al_yap',{m:x.ad});satir(a,b,x.ad,x.seri?x.seri+' gün üst üste':'Bugün başla',()=>komut('al_sil',{m:x.ad}))});if(!d.aliskanliklar.length)bos(a,'Henüz alışkanlık yok.')}
+            const sg=d.sinyal>=-60?'Güçlü':d.sinyal>=-72?'Orta':'Zayıf',b=$('bilgiler');b.textContent='';[['Wi-Fi',d.wifi],['Sinyal',sg],['Adres',d.ip],['Sürüm',d.surum]].forEach(([k,v])=>{const e=document.createElement('div'),s=document.createElement('span');e.className='bil';s.textContent=k;e.append(s,v);b.append(e)})}
+          let mes=0;
+          async function yenile(){if(!anahtar||mes)return;mes=1;try{d=await iste('/api/durum');kacis=0;ciz()}catch(e){if(e!==0&&++kacis>1){$('durum').textContent='Nova’ya ulaşılamıyor';$('nokta').className='nokta yok'}}finally{mes=0}}
+          setInterval(()=>{if(!document.hidden&&!$('uyg').hidden)yenile()},3000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)yenile()});
+          anahtar=oku('nova');anahtar?uygAc():(girisAc(),iste('/api/giris',{kod:''}).catch(()=>{}));
+          </script>
+          </body>
+          </html>
+          NOVA_EOF
+
           python3 - <<'NOVA_EOF'
+          import gzip, os
+          board = "main/boards/nova-robot/"
+          page = gzip.compress(open(board + "nova_panel.html", "rb").read(), 9)
+          open(board + "nova_panel.h", "w").write("#pragma once\nconstexpr unsigned char kNovaPanel[] = {" + ",".join(map(str, page)) + "};\n")
+          os.remove(board + "nova_panel.html")
+
           def insert(path, anchor, text):
               s = open(path, encoding="utf-8").read()
               assert s.count(anchor) == 1, (path, s.count(anchor))
