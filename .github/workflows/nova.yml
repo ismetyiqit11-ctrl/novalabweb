@@ -10,7 +10,7 @@ on:
     paths: ['.github/workflows/nova.yml']  # yalnizca bu dosya degisince derler
 
 permissions:
-  contents: read
+  contents: write  # yalnizca nova-yazilim dalina guncelleme dosyasini koymak icin
 
 jobs:
   derle:
@@ -1157,7 +1157,7 @@ jobs:
                              "/ekle Su iç - alışkanlık ekle\n/yaptim Su iç\n/aliskanliklar\n/kaldir Su iç\n"
                              "/odak 25 - odaklanma\n/dur\n/mesaj Merhaba - ekranda göster\n"
                              "/soyle Merhaba - sesli söyle\n/hava\n/ses 60\n"
-                             "/ekran yuz|saat|hava|aliskanlik|panel\n/durum\n/panel - ayar sayfası";
+                             "/ekran yuz|saat|hava|aliskanlik|panel\n/durum\n/panel - ayar sayfası\n/guncelle - yeni sürüme geç";
                   if (cmd == "/hatirlat" || cmd == "/hergun") {
                       std::string when, text;
                       const size_t p = arg.find(' ');
@@ -1221,6 +1221,13 @@ jobs:
                   return -1;
               }
           };
+          NOVA_EOF
+
+          cat > main/boards/nova-robot/nova_version.h <<'NOVA_EOF'
+          #pragma once
+          #define NOVA_VERSION "1.3"
+          #define NOVA_BUILD 4
+          #define NOVA_UPDATE_URL "https://raw.githubusercontent.com/ismetyiqit11-ctrl/novalabweb/nova-yazilim/"
           NOVA_EOF
 
           cat > main/boards/nova-robot/nova_features.h <<'NOVA_EOF'
@@ -1288,10 +1295,15 @@ jobs:
               int64_t server_retry_ = 0;
               std::string panel_code_;
               int panel_tries_ = 0;
-              std::atomic<int> pending_ = 0;  // 1: Wi-Fi kurulumu, 2: yeniden baslat
+              std::atomic<int> pending_ = 0;  // 1: Wi-Fi kurulumu, 2: yeniden baslat, 3: guncelle
+              std::atomic<int64_t> update_next_ = 30;
+              std::string update_version_, update_notes_;  // bos: guncel
+              int update_told_ = 0;
               std::atomic<int> say_ = 0;      // 1: cevap bekleniyor, 2: konusuyor
               int64_t say_until_ = 0;
 
+              void CheckUpdate();
+              static void UpdateTask(void* arg);
               void WebTick();
               void StopWeb();
               bool Allowed(httpd_req_t* req);
@@ -1328,6 +1340,7 @@ jobs:
           #include "cjson_utils.h"
           #include "display.h"
           #include "mcp_server.h"
+          #include "nova_version.h"
           #include "settings.h"
           #include "web_search_format.h"
 
@@ -1670,6 +1683,7 @@ jobs:
                       city = s.GetString("city");
                   }
                   if (!city.empty() && (city != weather_city_ || Uptime() >= weather_next_)) UpdateWeather(city);
+                  if (Uptime() >= update_next_) CheckUpdate();
                   if (wait > 0) {
                       wait--;
                       continue;
@@ -1720,6 +1734,43 @@ jobs:
                       wait = 10;
                   }
               }
+          }
+
+          // Yeni surum bilgisini okur; yuklemeyi yalnizca kullanici baslatir.
+          void NovaFeatures::CheckUpdate() {
+              update_next_ = Uptime() + 1800;  // hata olursa yarim saat sonra
+              int status;
+              auto info = Request(NOVA_UPDATE_URL "surum.json", "", 10000, status);
+              const cJSON* number = cJSON_GetObjectItem(info.get(), "no");
+              const cJSON* version = cJSON_GetObjectItem(info.get(), "surum");
+              const cJSON* notes = cJSON_GetObjectItem(info.get(), "not");
+              if (status != 200 || !cJSON_IsNumber(number) || !cJSON_IsString(version)) return;
+              update_next_ = Uptime() + 6 * 3600;
+              const bool newer = number->valueint > NOVA_BUILD;
+              {
+                  std::lock_guard<std::mutex> lock(mutex_);
+                  update_version_ = newer ? NovaCore::Clip(version->valuestring, 12) : "";
+                  update_notes_ = newer && cJSON_IsString(notes) ? NovaCore::Clip(notes->valuestring, 240) : "";
+              }
+              if (newer && update_told_ != number->valueint) {
+                  update_told_ = number->valueint;
+                  Notify("Yeni yazılımım hazır: " + update_version_ + "\nYüklemem için /guncelle yaz.");
+              }
+          }
+
+          // Ayri gorevde calisir; indirme ana gorevi durdurmasin.
+          void NovaFeatures::UpdateTask(void*) {
+              auto& app = Application::GetInstance();
+              std::string version;
+              {
+                  auto& self = GetInstance();
+                  std::lock_guard<std::mutex> lock(self.mutex_);
+                  version = self.update_version_;
+              }
+              if (!app.UpgradeFirmware(NOVA_UPDATE_URL "nova.bin", version)) {  // basarirsa yeniden baslar
+                  app.SetDeviceState(kDeviceStateIdle);
+              }
+              vTaskDelete(nullptr);
           }
 
           void NovaFeatures::UpdateWeather(const std::string& city) {
@@ -1862,6 +1913,10 @@ jobs:
               if (cmd == "/ekran") return show_screen_(arg) ? "Ekran değişti." : "Seçenekler: yuz, saat, hava, aliskanlik, panel";
               if (cmd == "/soyle") return Say(arg, true);
               if (cmd == "/panel") return "Evdeki Wi-Fi'a bağlıyken aç: " + PanelUrl();
+              if (cmd == "/guncelle") {
+                  bool ok;
+                  return PanelCommand("guncelle", "", 0, false, ok);
+              }
               if (cmd == "/hava") {
                   std::lock_guard<std::mutex> lock(mutex_);
                   return weather_report_.empty() ? "Hava durumu ayarlı değil veya henüz alınamadı." : weather_report_;
@@ -1892,6 +1947,7 @@ jobs:
           #include "display.h"
           #include "nova_face.h"
           #include "nova_panel.h"
+          #include "nova_version.h"
           #include "settings.h"
           #include "wifi_board.h"
 
@@ -1899,6 +1955,8 @@ jobs:
           #include <esp_log.h>
           #include <esp_random.h>
           #include <esp_timer.h>
+          #include <freertos/FreeRTOS.h>
+          #include <freertos/task.h>
           #include <wifi_manager.h>
           #include <algorithm>
           #include <cstring>
@@ -1907,7 +1965,7 @@ jobs:
           #define TAG "NovaWeb"
 
           namespace {
-          constexpr char kVersion[] = "1.2";
+          constexpr char kVersion[] = NOVA_VERSION;
           constexpr int kMaxAudio = 40 * 24000 * 2;  // 40 saniye
 
           int64_t Uptime() { return esp_timer_get_time() / 1000000; }
@@ -2013,6 +2071,13 @@ jobs:
               switch (pending_.exchange(0)) {
                   case 1: EnterWifiSetup(); return;
                   case 2: StopWeb(); app.Reboot(); return;
+                  case 3:
+                      if (state != kDeviceStateIdle) break;
+                      StopWeb();
+                      if (stop_) stop_();
+                      server_retry_ = up + 15;
+                      if (xTaskCreate(UpdateTask, "nova_ota", 8192, nullptr, 3, nullptr) != pdPASS) ESP_LOGE(TAG, "Guncelleme baslatilamadi");
+                      return;
                   default: break;
               }
 
@@ -2159,6 +2224,9 @@ jobs:
               cJSON_AddStringToObject(root, "hava", weather_report_.c_str());
               cJSON_AddNumberToObject(root, "odak", core_.FocusLeft(up));
               cJSON_AddBoolToObject(root, "mola", core_.OnBreak());
+
+              cJSON_AddStringToObject(root, "yeni", update_version_.c_str());
+              cJSON_AddStringToObject(root, "yeni_not", update_notes_.c_str());
 
               cJSON* tg = cJSON_AddObjectToObject(root, "telegram");
               const int code = telegram_status_;
@@ -2323,6 +2391,23 @@ jobs:
               if (k == "wifi") {
                   pending_ = 1;
                   return "Nova Wi-Fi kurulumuna geçiyor.";
+              }
+              if (k == "guncelleme_bak") {
+                  update_next_ = 0;
+                  return "Yeni sürüm aranıyor.";
+              }
+              if (k == "guncelle") {
+                  {
+                      std::lock_guard<std::mutex> lock(mutex_);
+                      ok = !update_version_.empty();
+                  }
+                  if (!ok) {
+                      update_next_ = 0;
+                      return "Nova zaten güncel görünüyor. Yeni sürüm olup olmadığına tekrar bakıyorum.";
+                  }
+                  if (!(ok = IsIdle())) return "Nova şu an meşgul, birazdan dene.";
+                  pending_ = 3;
+                  return "Güncelleme başladı. 1-2 dakika sürer, Nova'nın fişini çekme.";
               }
               if (k == "yeniden") {
                   pending_ = 2;
@@ -2809,7 +2894,7 @@ jobs:
           .giris{min-height:80vh;display:flex;flex-direction:column;justify-content:center;gap:16px;text-align:center;padding:24px}
           .giris .yuz{width:150px;height:150px;border-radius:34px;margin:0 auto 6px;border:1px solid var(--cizgi)}.giris h1{font-size:27px;letter-spacing:-.02em}.giris p{color:var(--soluk)}
           .odak{font-size:52px;font-weight:600;letter-spacing:-.03em;text-align:center;font-variant-numeric:tabular-nums;color:var(--t);margin:4px 0 10px}
-          .onay{display:flex;align-items:center;gap:12px;min-height:44px;margin-top:10px}.onay input{width:22px;height:22px;accent-color:var(--t)}
+          .yeni{border-color:#2b7f90;background:#0d2229}#perde{position:fixed;inset:0;background:var(--bg);z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:16px;padding:28px}#perde .yuz{width:150px;height:150px;border-radius:34px;border:1px solid var(--cizgi)}#perde h1{font-size:25px;letter-spacing:-.02em}#perde p{color:var(--soluk);max-width:34ch}.cub{width:200px;height:6px;border-radius:3px;background:#2a3548;overflow:hidden}.cub i{display:block;width:40%;height:100%;background:var(--t);border-radius:3px;animation:k 1.4s ease-in-out infinite alternate}@keyframes k{to{transform:translateX(150%)}}.onay{display:flex;align-items:center;gap:12px;min-height:44px;margin-top:10px}.onay input{width:22px;height:22px;accent-color:var(--t)}
           .bil{display:flex;justify-content:space-between;gap:16px;padding:9px 0;border-top:1px solid var(--cizgi);font-size:15px}.bil span{color:var(--soluk)}.bil:first-of-type{border:0}
           @media (prefers-reduced-motion:reduce){*{transition:none!important}}
           </style>
@@ -2829,6 +2914,7 @@ jobs:
           <div id="uyg" hidden>
           <header class="ust"><div class="yuz" id="ustyuz" data-y="neutral"></div><div><h1>Nova</h1><p role="status"><span class="nokta" id="nokta"></span><span id="durum">Bağlanıyor</span></p></div></header>
           <main>
+          <section class="yeni" id="yenivar" hidden><h2 id="yeniad"></h2><p class="alt" id="yeninot"></p><button class="dg ana tam" id="guncelle">Güncelle</button></section>
           <div data-s="konus">
             <section><h2>Nova konuşsun</h2><p class="alt" id="konusalt"></p>
               <textarea id="yazi" maxlength="300" aria-label="Nova’nın söyleyeceği yazı" placeholder="Örneğin: Yemek hazır, herkes sofraya!"></textarea>
@@ -2875,7 +2961,7 @@ jobs:
             </section>
             <section><h2>Hava durumu</h2><p class="alt" id="havaalt"></p><form class="sira" id="sform" style="margin:0"><input id="sehir" type="text" maxlength="40" placeholder="Şehir" aria-label="Şehir"><button class="dg" style="flex:none">Kaydet</button></form></section>
             <section><h2>Yapay zekâ</h2><p class="alt">Nova’nın karakterini, dilini ve sohbet sesini hesabından ayarlarsın.</p><a class="dg tam" href="https://xiaozhi.me" target="_blank">xiaozhi.me’yi aç</a></section>
-            <section><h2>Nova</h2><div id="bilgiler"></div><div class="sira"><button class="dg" id="wifi">Wi-Fi değiştir</button><button class="dg" id="yeniden">Yeniden başlat</button></div><button class="dg kir tam" id="cihazlar" style="margin-top:10px">Bağlı telefonları çıkar</button></section>
+            <section><h2>Nova</h2><div id="bilgiler"></div><button class="dg tam" id="bak" style="margin-top:10px">Güncelleme var mı?</button><div class="sira"><button class="dg" id="wifi">Wi-Fi değiştir</button><button class="dg" id="yeniden">Yeniden başlat</button></div><button class="dg kir tam" id="cihazlar" style="margin-top:10px">Bağlı telefonları çıkar</button></section>
           </div>
           </main>
           <nav aria-label="Bölümler"><div>
@@ -2885,6 +2971,7 @@ jobs:
           <button data-t="ayar"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Ayarlar</button>
           </div></nav>
           </div>
+          <div id="perde" role="status" hidden><div class="yuz" data-y="thinking" id="pyuz"></div><h1 id="pbas"></h1><p id="palt"></p><div class="cub" id="pcub"><i></i></div><button class="dg ana" id="pkapat" hidden>Tamam</button></div>
           <div id="bilgi" role="status" aria-live="polite"></div>
           <script>
           const $=i=>document.getElementById(i),A=window.NovaApp||null;
@@ -2932,6 +3019,16 @@ jobs:
           $('sform').onsubmit=e=>{e.preventDefault();tut.sehir=0;$('sehir').blur();komut('sehir',{m:$('sehir').value})};
           $('wifi').onclick=()=>confirm('Nova bu ağdan ayrılır ve kurulum ağını açar. Devam edilsin mi?')&&komut('wifi');
           $('yeniden').onclick=()=>confirm('Nova yeniden başlasın mı?')&&komut('yeniden');
+          $('bak').onclick=async()=>{if(!await komut('guncelleme_bak',{},1))return;$('bak').disabled=true;bildir('Yeni sürüm aranıyor.');setTimeout(async()=>{await yenile();$('bak').disabled=false;if(!d.yeni)bildir('Nova güncel, sürüm '+d.surum+'.')},7000)};
+          const bekle=s=>new Promise(r=>setTimeout(r,s*1000));let perde=0;
+          function perdeKoy(b,a,y,bitti){$('pbas').textContent=b;$('palt').textContent=a;yuzKoy($('pyuz'),y);$('pcub').hidden=bitti;$('pkapat').hidden=!bitti}
+          $('guncelle').onclick=async()=>{const hedef=d.yeni;if(!hedef||!await komut('guncelle',{},1))return;perde=1;$('perde').hidden=false;
+            perdeKoy('Nova güncelleniyor','1-2 dakika sürer. Nova’nın fişini çekme.','thinking',false);const t0=Date.now();await bekle(15);
+            while(Date.now()-t0<300000){await bekle(3);try{const c=new AbortController(),z=setTimeout(()=>c.abort(),4000),r=await(await fetch('/api/kim',{cache:'no-store',signal:c.signal})).json();clearTimeout(z);
+              if(r.surum==hedef){perdeKoy('Güncelleme tamam','Nova artık '+hedef+' sürümünde.','happy',true);return}
+              if(Date.now()-t0>25000){perdeKoy('Güncelleme olmadı','Nova eski sürümle çalışmaya devam ediyor. İnterneti kontrol edip tekrar dene.','sad',true);return}}catch(e){}}
+            perdeKoy('Nova’ya ulaşılamadı','Nova’nın ekranına bak. Açıldıysa bu sayfayı yeniden aç.','confused',true)};
+          $('pkapat').onclick=()=>location.reload();
           $('cihazlar').onclick=()=>confirm('Bu telefon dahil hepsi çıkar, yeniden kod gerekir. Devam edilsin mi?')&&komut('cihazlar');
           const svg=p=>'<svg viewBox="0 0 24 24">'+p+'</svg>',COP=svg('<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>'),TIK=svg('<path d="M6 12.500l4 4 8-9"/>');
           function satir(ul,once,ad,alt,sil){const li=document.createElement('li'),dv=document.createElement('div'),sm=document.createElement('small'),c=document.createElement('button');dv.textContent=ad;sm.textContent=alt;dv.append(sm);c.className='ik';c.innerHTML=COP;c.setAttribute('aria-label','Sil: '+ad);c.onclick=sil;if(once)li.append(once);li.append(dv,c);ul.append(li)}
@@ -2942,6 +3039,7 @@ jobs:
             $('ses').ayarla(d.ses);$('parlaklik').ayarla(d.parlaklik);
             if(document.activeElement!=$('sehir'))$('sehir').value=d.sehir;$('havaalt').textContent=d.hava||(d.sehir?'Hava durumu alınıyor.':'Şehrini yaz, Nova ekranda göstersin.');
             $('odakvar').hidden=!d.odak;$('odakyok').hidden=!!d.odak;if(d.odak)$('odaksure').textContent=(d.mola?'Mola ':'')+String(Math.floor(d.odak/60)).padStart(2,0)+':'+String(d.odak%60).padStart(2,0);
+            $('yenivar').hidden=!d.yeni;if(d.yeni){$('yeniad').textContent='Yeni sürüm hazır: '+d.yeni;$('yeninot').textContent=d.yeni_not||''}
             const t=d.telegram;$('tgyok').hidden=t.durum!='yok';$('tgbekle').hidden=t.durum!='bekliyor';$('tgbagli').hidden=t.durum!='bagli';$('tghata').hidden=t.durum!='hatali';$('tgkes').hidden=t.durum=='yok';
             $('tgad').textContent=t.bot?'@'+t.bot:'Telegram';$('tgkod').textContent='/esle '+(t.kod||'');const ac=$('tgac');ac.style.opacity=t.bot?1:.45;if(t.bot)ac.href='https://t.me/'+t.bot+'?start='+t.kod;else ac.removeAttribute('href');
             const yeni=JSON.stringify([d.hatirlatmalar,d.aliskanliklar]);if(yeni!=eski){eski=yeni;
@@ -2949,7 +3047,7 @@ jobs:
               const a=$('aliskanlar');a.textContent='';d.aliskanliklar.forEach(x=>{const b=document.createElement('button');b.className='ik tik'+(x.bugun?' v':'');b.innerHTML=TIK;b.setAttribute('aria-label',x.ad+(x.bugun?': bugün yapıldı':': bugün yapıldı işaretle'));b.onclick=()=>komut('al_yap',{m:x.ad});satir(a,b,x.ad,x.seri?x.seri+' gün üst üste':'Bugün başla',()=>komut('al_sil',{m:x.ad}))});if(!d.aliskanliklar.length)bos(a,'Henüz alışkanlık yok.')}
             const sg=d.sinyal>=-60?'Güçlü':d.sinyal>=-72?'Orta':'Zayıf',b=$('bilgiler');b.textContent='';[['Wi-Fi',d.wifi],['Sinyal',sg],['Adres',d.ip],['Sürüm',d.surum]].forEach(([k,v])=>{const e=document.createElement('div'),s=document.createElement('span');e.className='bil';s.textContent=k;e.append(s,v);b.append(e)})}
           let mes=0;
-          async function yenile(){if(!anahtar||mes)return;mes=1;try{d=await iste('/api/durum');kacis=0;ciz()}catch(e){if(e!==0&&++kacis>1){$('durum').textContent='Nova’ya ulaşılamıyor';$('nokta').className='nokta yok'}}finally{mes=0}}
+          async function yenile(){if(!anahtar||mes||perde)return;mes=1;try{d=await iste('/api/durum');kacis=0;ciz()}catch(e){if(e!==0&&++kacis>1){$('durum').textContent='Nova’ya ulaşılamıyor';$('nokta').className='nokta yok'}}finally{mes=0}}
           setInterval(()=>{if(!document.hidden&&!$('uyg').hidden)yenile()},3000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)yenile()});
           anahtar=oku('nova');anahtar?uygAc():(girisAc(),iste('/api/giris',{kod:''}).catch(()=>{}));
           </script>
@@ -2999,3 +3097,20 @@ jobs:
           name: nova-robot
           path: nova-robot.bin
           if-no-files-found: error
+
+      - name: Uygulamadan guncelleme icin yayinla
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir yayin && cd yayin
+          cp ../build/xiaozhi.bin nova.bin
+          cat > surum.json <<'NOVA_EOF'
+          {"no": 4, "surum": "1.3", "not": "Nova artık uygulamadan güncelleniyor."}
+          NOVA_EOF
+          echo '{"git":{"deploymentEnabled":false}}' > vercel.json
+          git init -q -b nova-yazilim
+          git -c user.name=Nova -c user.email=noreply@github.com add -A
+          git -c user.name=Nova -c user.email=noreply@github.com commit -qm "Nova 1.3"
+          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" nova-yazilim
