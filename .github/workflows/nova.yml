@@ -1,0 +1,2120 @@
+# Nova Robot - ESP32-S3 N16R8 + ST7789 240x240 + INMP441 + MAX98357A
+# Altyapi: XiaoZhi ESP32 (MIT lisansi) https://github.com/78/xiaozhi-esp32
+# GitHub > Actions > Nova Robot > Run workflow ile derlenir.
+name: Nova Robot
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/nova.yml']  # yalnizca bu dosya degisince derler
+
+permissions:
+  contents: read
+
+jobs:
+  derle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      image: espressif/idf:release-v6.1
+    steps:
+      - name: XiaoZhi kaynak kodunu al
+        uses: actions/checkout@v7
+        with:
+          repository: 78/xiaozhi-esp32
+          ref: 537f1d4c3ea5350f449fc425bca20489f2164332
+
+      - name: Nova dosyalarini ekle
+        shell: bash
+        run: |
+          set -e
+          mkdir -p main/boards/nova-robot
+
+          cat > main/boards/nova-robot/config.json <<'NOVA_EOF'
+          {
+              "type": "nova-robot",
+              "target": "esp32s3",
+              "builds": [
+                  {
+                      "name": "nova-robot",
+                      "sdkconfig_append": ["CONFIG_LV_FONT_MONTSERRAT_48=y"]
+                  }
+              ]
+          }
+          NOVA_EOF
+
+          cat > main/boards/nova-robot/config.h <<'NOVA_EOF'
+          #ifndef _BOARD_CONFIG_H_
+          #define _BOARD_CONFIG_H_
+          #include <driver/gpio.h>
+
+          #define AUDIO_INPUT_SAMPLE_RATE  16000
+          #define AUDIO_OUTPUT_SAMPLE_RATE 24000
+
+          // Mikrofon: INMP441 (L/R -> GND)
+          #define MIC_WS_PIN   GPIO_NUM_40
+          #define MIC_SD_PIN   GPIO_NUM_41
+          #define MIC_SCK_PIN  GPIO_NUM_42
+
+          // Amfi: MAX98357A
+          #define SPK_DIN_PIN  GPIO_NUM_21
+          #define SPK_BCLK_PIN GPIO_NUM_47
+          #define SPK_LRC_PIN  GPIO_NUM_48
+
+          // Butonlar (diger uc GND)
+          #define TALK_BUTTON_PIN     GPIO_NUM_0
+          #define VOLUME_UP_PIN       GPIO_NUM_38
+          #define VOLUME_DOWN_PIN     GPIO_NUM_39
+
+          // Ekran: ST7789 240x240. SPI mode 3, CS pini olan ve olmayan moduller icin.
+          #define LCD_SDA_PIN  GPIO_NUM_8
+          #define LCD_SCL_PIN  GPIO_NUM_9
+          #define LCD_BLK_PIN  GPIO_NUM_10
+          #define LCD_CS_PIN   GPIO_NUM_11
+          #define LCD_DC_PIN   GPIO_NUM_12
+          #define LCD_RST_PIN  GPIO_NUM_13
+          #define LCD_SPI_MODE 3
+          #define LCD_WIDTH    240
+          #define LCD_HEIGHT   240
+          #define LCD_INVERT   true   // renkler negatif gorunurse false yap
+
+          #endif
+          NOVA_EOF
+
+          cat > main/boards/nova-robot/nova_face.h <<'NOVA_EOF'
+          // Nova yuz motoru: her pikseli mesafe alaniyla (SDF) hesaplar, RGB565 tampona cizer.
+          // Irisli canli gozler, kaslar, yay fizigi, isima, 21 duygu ve bosta mini oyunlar. Donanim ya da LVGL gerektirmez.
+          #pragma once
+          #include <math.h>
+          #include <stdint.h>
+          #include <string.h>
+
+          #if defined(__XTENSA__)
+          #pragma GCC push_options
+          #pragma GCC optimize("O2")
+          #endif
+
+          class NovaFace {
+          public:
+              static constexpr int kSize = 240;
+              enum Mode { kIdle, kListening, kThinking, kSpeaking };
+              struct Rect { int x0, y0, x1, y1; };  // x1,y1 dahil degil
+
+              // fb: kSize*kSize adet uint16_t
+              void Init(uint16_t* fb) {
+                  fb_ = fb;
+                  memset(fb, 0, kSize * kSize * 2);
+                  for (int i = 0; i < kGlowN; i++) {
+                      const float t = (float)i / (kGlowN - 1);
+                      glow_[i] = 0.46f * expf(-t * 3.2f) * (1 - t);
+                  }
+                  pose_ = Target(kIdle);
+                  for (int i = 0; i < kVals; i++) val_[i] = ((const float*)&pose_)[i];
+              }
+
+              bool SetMood(const char* name) {
+                  int m = 0;
+                  bool known = false;
+                  for (int i = 0; i < kMoodCount && name != nullptr; i++)
+                      if (strcmp(name, Moods()[i].name) == 0) { m = i; known = true; }
+                  if (m != mood_) {
+                      mood_ = m;
+                      mood_since_ = now_;
+                      if (blink_t_ > 0.25f) blink_t_ = 0;  // ifade degisimini goz kirpma gizler
+                      Kick(&Pose::h, 420);                 // esneyip oturma
+                      Kick(&Pose::w, -260);
+                      Kick(&Pose::by, -160);
+                  }
+                  return known;
+              }
+              // Islemci zorlanirsa genis isimayi kapatir.
+              void SetLite(bool on) { lite_ = on; }
+              static constexpr int kMoodCount = 21;
+              static const char* MoodName(int i) { return Moods()[i].name; }
+
+              // level: 0..1 ses siddeti. Degisen alani dondurur.
+              Rect Tick(Mode mode, uint32_t ms, float level) {
+                  float dt = last_ms_ ? (ms - last_ms_) * 0.001f : 0.033f;
+                  last_ms_ = ms;
+                  if (dt > 0.1f) dt = 0.1f;
+                  now_ += dt;
+                  if (mode != mode_) {
+                      mode_ = mode;
+                      mode_since_ = now_;
+                  }
+                  if (mode != kIdle) active_ = now_;
+                  Animate(dt, level);
+                  return Draw();
+              }
+
+          private:
+              // Tum alanlar float olmali: yaylar bu yapiyi dizi gibi gezer.
+              struct Pose {
+                  float w = 80, h = 92, sep = 52, y = 95, r = 38;
+                  float hl = 1, hr = 1;            // sol/sag goz yukseklik carpani
+                  float tl = -0.2f, tr = -0.2f;    // ust kapak (0 acik, 0.5 yari kapali)
+                  float la = 0;                    // ust kapak egimi (+ kizgin, - uzgun)
+                  float bl = -0.3f, br = -0.3f;    // alt kapak kavsi
+                  float al = 0, ar = 0, ac = 20;   // kapali goz yayi: agirlik ve kavis (+ gulen, - uyuyan)
+                  float heart = 0, star = 0, glass = 0;
+                  float pupil = 0.5f;              // gozbebegi buyuklugu
+                  float brow = 0, by = 0, bl2 = 0, ba = 0, bc = 4;  // kas: gorunurluk, yukseklik, sol ek yukseklik, egim, kavis
+                  float rot = 0, gy = 0;
+                  float mw = 22, curve = 11, open = 0, tilt = 0, wave = 0, mouth = 1, my = 170;
+                  float cheek = 0, bars = 0, tongue = 0, teeth = 0;
+                  float c[6] = {70, 232, 255, 92, 92, 255};  // ust ve alt renk
+              };
+              static constexpr int kVals = sizeof(Pose) / sizeof(float);
+              enum Fx { kNone, kHearts, kSparkles, kTears, kSleep, kDots, kSweat, kQuestion, kBang, kNotes, kSteam };
+              struct Mood { const char* name; Fx fx; void (*set)(Pose&); };
+
+              static void Col(Pose& p, uint32_t a, uint32_t b) {
+                  for (int i = 0; i < 3; i++) {
+                      p.c[i] = (a >> (16 - 8 * i)) & 255;
+                      p.c[3 + i] = (b >> (16 - 8 * i)) & 255;
+                  }
+              }
+              static void Smile(Pose& p, float curve) { p.al = p.ar = 1; p.ac = curve; p.cheek = 1; }
+              static void Brow(Pose& p, float y, float angle, float curve = 4) { p.brow = 1; p.by = y; p.ba = angle; p.bc = curve; }
+
+              static const Mood* Moods() {
+                  static const Mood moods[kMoodCount] = {
+                      {"neutral", kNone, [](Pose&) {}},
+                      {"happy", kSparkles, [](Pose& p) { p.bl = p.br = 0.2f; p.h = 88; p.cheek = 1; p.pupil = 0.56f; p.mw = 27; p.curve = 18; p.open = 13; p.my = 165; p.teeth = 1; Brow(p, -2, -0.1f, 7); Col(p, 0x7BFFE0, 0x1FA8FF); }},
+                      {"laughing", kSparkles, [](Pose& p) { Smile(p, 30); p.mw = 31; p.curve = 13; p.open = 33; p.my = 160; p.tongue = 1; p.teeth = 1; Brow(p, 8, -0.15f, 8); Col(p, 0xFFE76A, 0xFF8A3D); }},
+                      {"funny", kSparkles, [](Pose& p) { Smile(p, 26); p.al = 0; p.rot = 0.08f; p.mw = 27; p.curve = 13; p.open = 22; p.my = 163; p.tongue = 1; p.teeth = 1; Brow(p, 0, -0.1f, 7); p.bl2 = -7; Col(p, 0xFFD95C, 0xFF6F59); }},
+                      {"sad", kNone, [](Pose& p) { p.h = 82; p.tl = p.tr = 0.12f; p.la = -0.32f; p.gy = 6; p.pupil = 0.6f; p.mw = 18; p.curve = -12; p.my = 172; Brow(p, 2, -0.36f, 2); Col(p, 0x8CC2FF, 0x3A55E8); }},
+                      {"angry", kSteam, [](Pose& p) { p.h = 82; p.tl = p.tr = 0.2f; p.la = 0.4f; p.sep = 49; p.pupil = 0.34f; p.mw = 23; p.curve = -9; p.open = 9; p.teeth = 2; p.my = 171; Brow(p, 15, 0.42f, 1); Col(p, 0xFFB04A, 0xFF1F45); }},
+                      {"crying", kTears, [](Pose& p) { p.h = 84; p.tl = p.tr = 0.14f; p.la = -0.36f; p.bl = p.br = 0.06f; p.pupil = 0.66f; p.mw = 21; p.curve = -15; p.open = 15; p.my = 171; p.cheek = 0.5f; Brow(p, 0, -0.42f, 2); Col(p, 0x9CDCFF, 0x3566F0); }},
+                      {"loving", kHearts, [](Pose& p) { p.heart = 1; p.w = 84; p.h = 84; p.cheek = 1.1f; p.mw = 25; p.curve = 16; p.open = 10; p.my = 167; p.teeth = 1; Brow(p, 2, -0.15f, 8); Col(p, 0xFF9CCB, 0xFF2472); }},
+                      {"embarrassed", kSweat, [](Pose& p) { p.h = 76; p.tl = p.tr = 0.1f; p.la = -0.2f; p.gy = 6; p.pupil = 0.42f; p.cheek = 1.7f; p.mw = 15; p.curve = 3; p.wave = 3; Brow(p, 2, -0.3f, 3); Col(p, 0xFFC1DA, 0xB565FF); }},
+                      {"surprised", kBang, [](Pose& p) { p.w = 88; p.h = 100; p.r = 43; p.pupil = 0.38f; p.mw = 9; p.curve = 0; p.open = 21; p.my = 175; Brow(p, -7, -0.05f, 9); Col(p, 0xB8FFF6, 0x24A4FF); }},
+                      {"shocked", kSweat, [](Pose& p) { p.w = 92; p.h = 104; p.r = 46; p.pupil = 0.24f; p.mw = 17; p.curve = -5; p.open = 25; p.my = 174; p.teeth = 1; Brow(p, -7, -0.25f, 6); Col(p, 0xFFFFFF, 0x5B8CFF); }},
+                      {"thinking", kDots, [](Pose& p) { p.hl = 0.92f; p.tr = 0.14f; p.la = 0.08f; p.rot = -0.05f; p.mw = 13; p.curve = 2; p.tilt = 4; Brow(p, 2, 0.08f, 5); p.bl2 = -9; Col(p, 0xC0A8FF, 0x4C6BFF); }},
+                      {"winking", kSparkles, [](Pose& p) { p.ar = 1; p.ac = 22; p.cheek = 1; p.rot = 0.07f; p.mw = 24; p.curve = 16; p.tilt = -4; Brow(p, 2, -0.05f, 7); p.bl2 = -7; Col(p, 0x7CFFE6, 0x5A7BFF); }},
+                      {"cool", kSparkles, [](Pose& p) { p.glass = 1; p.mw = 25; p.curve = 11; p.tilt = -7; Brow(p, -2, 0.08f, 5); p.bl2 = -5; Col(p, 0x8DF0FF, 0x7A5CFF); }},
+                      {"relaxed", kNone, [](Pose& p) { Smile(p, -17); p.cheek = 0.7f; p.mw = 24; p.curve = 13; Brow(p, 7, -0.12f, 6); Col(p, 0x9CFAD0, 0x2FB6C9); }},
+                      {"delicious", kHearts, [](Pose& p) { Smile(p, 25); p.mw = 25; p.curve = 13; p.open = 17; p.my = 165; p.tongue = 1.7f; p.cheek = 1.3f; Brow(p, 7, -0.12f, 7); Col(p, 0xFFCE78, 0xFF5C7A); }},
+                      {"kissy", kHearts, [](Pose& p) { p.ar = 1; p.ac = 22; p.cheek = 1.4f; p.mw = 5; p.curve = 0; p.open = 10; p.my = 172; p.rot = 0.05f; Brow(p, 2, -0.1f, 7); Col(p, 0xFFB0D6, 0xE83FA0); }},
+                      {"confident", kNone, [](Pose& p) { p.h = 86; p.tl = 0.18f; p.tr = 0.28f; p.la = 0.12f; p.mw = 24; p.curve = 11; p.tilt = -8; Brow(p, 10, 0.16f, 5); p.bl2 = -12; Col(p, 0x72F2FF, 0x4B5BFF); }},
+                      {"sleepy", kSleep, [](Pose& p) { Smile(p, -14); p.cheek = 0.35f; p.y = 102; p.mw = 9; p.curve = 0; p.open = 8; p.my = 169; Col(p, 0xB9AEFF, 0x5A4CC4); }},
+                      {"silly", kSparkles, [](Pose& p) { p.hl = 1.06f; p.hr = 0.7f; p.rot = -0.09f; p.pupil = 0.4f; p.mw = 24; p.curve = 13; p.open = 16; p.my = 166; p.tongue = 1.8f; Brow(p, 2, -0.1f, 6); p.bl2 = -6; Col(p, 0xCBFF74, 0x1EC8A4); }},
+                      {"confused", kQuestion, [](Pose& p) { p.hr = 0.86f; p.tr = 0.16f; p.rot = 0.1f; p.mw = 19; p.curve = 0; p.wave = 4; Brow(p, 5, 0.05f, 4); p.bl2 = -12; Col(p, 0xD0B6FF, 0x6B6BFF); }},
+                  };
+                  return moods;
+              }
+
+              // Bostayken arada bir oynanan kisa oyunlar
+              enum Act { kActNone, kActWink, kActCurious, kActYawn, kActWhistle, kActStars, kActSly, kActCount };
+              static Fx SetAct(Act a, float q, Pose& p) {  // q: 0..1
+                  switch (a) {
+                      case kActWink: if (q > 0.25f && q < 0.75f) { Moods()[12].set(p); Col(p, 0x46E8FF, 0x5C5CFF); } return kNone;
+                      case kActCurious: p.hl = 1.08f; p.hr = 0.92f; p.rot = q < 0.5f ? 0.11f : -0.11f; p.mw = 9; p.curve = 0; p.open = 8; p.pupil = 0.62f; Brow(p, 2, 0, 7); p.bl2 = q < 0.5f ? -8 : 4; return kQuestion;
+                      case kActYawn: if (q > 0.15f && q < 0.8f) { Smile(p, -10); p.cheek = 0.2f; p.mw = 17; p.curve = 0; p.open = 36; p.my = 164; p.tongue = 1; Brow(p, 0, -0.2f, 6); } else { p.tl = p.tr = 0.3f; } return kNone;
+                      case kActWhistle: p.tl = p.tr = 0.12f; p.mw = 4; p.curve = 0; p.open = 9; p.my = 172; p.tilt = 2; Brow(p, 0, -0.05f, 7); return kNotes;
+                      case kActStars: p.star = 1; p.w = 92; p.h = 92; p.cheek = 1; p.mw = 26; p.curve = 15; p.open = 18; p.my = 165; p.teeth = 1; p.tongue = 1; Col(p, 0xFFF07A, 0xFF9F1C); return kSparkles;
+                      case kActSly: p.tl = p.tr = 0.32f; p.bl = p.br = 0.12f; p.mw = 21; p.curve = 8; p.tilt = -7; Brow(p, 15, 0.12f, 4); p.bl2 = -11; return kNone;
+                      default: return kNone;
+                  }
+              }
+
+              static constexpr int kGlowN = 64;
+              static constexpr float kGlowR = 17;
+              uint16_t* fb_ = nullptr;
+              float glow_[kGlowN] = {};
+              Pose pose_;
+              float val_[kVals] = {}, vel_[kVals] = {};
+              int mood_ = 0;
+              Mode mode_ = kIdle;
+              float now_ = 0, mode_since_ = 0, mood_since_ = 0, active_ = 0;
+              uint32_t last_ms_ = 0, seed_ = 0x4E4F5641;
+              float blink_t_ = 9, next_blink_ = 2, blink_ = 0;
+              bool double_blink_ = false;
+              float gx_ = 0, gy_ = 0, gvx_ = 0, gvy_ = 0, tx_ = 0, ty_ = 0, next_gaze_ = 1;
+              float level_ = 0, comet_ = -1, next_comet_ = 14;
+              float bar_[5] = {};
+              Fx fx_ = kNone;
+              float fx_a_ = 0;
+              Act act_ = kActNone;
+              Fx act_fx_ = kNone;
+              float act_t_ = 0, next_act_ = 9;
+              int last_act_ = 0;
+              bool lite_ = false;
+              uint32_t drawn_ = 0;
+              Rect prev_ = {0, 0, 0, 0};
+              float r_[kSize], g_[kSize], b_[kSize];
+
+              void Kick(float Pose::*field, float v) {
+                  const Pose p;
+                  vel_[&(p.*field) - (const float*)&p] += v;
+              }
+
+              // --- yardimcilar ---
+              static float Sq(float x) { return x * x; }
+              static float Min(float a, float b) { return a < b ? a : b; }
+              static float Max(float a, float b) { return a > b ? a : b; }
+              static float Abs(float a) { return a < 0 ? -a : a; }
+              static float Sat(float x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+              static float Sqrt(float x) {  // hizli karekok, hata < %0,2
+                  if (x <= 1e-6f) return 0;
+                  uint32_t i;
+                  memcpy(&i, &x, 4);
+                  i = 0x5f3759df - (i >> 1);
+                  float y;
+                  memcpy(&y, &i, 4);
+                  y *= 1.5f - 0.5f * x * y * y;
+                  return x * y;
+              }
+              static float SMax(float a, float b, float k) {
+                  const float h = Max(k - Abs(a - b), 0) / k;
+                  return Max(a, b) + h * h * k * 0.25f;
+              }
+              float Rnd() {
+                  seed_ = seed_ * 1664525u + 1013904223u;
+                  return (float)(seed_ >> 16) / 65536.0f;
+              }
+
+              Pose Target(Mode mode) {
+                  Pose p;
+                  act_fx_ = kNone;
+                  int mood = mood_;
+                  if (mood == 0 && mode == kIdle && now_ - active_ > 300) mood = 18;  // 5 dk sonra uyku
+                  Moods()[mood].set(p);
+                  if (mode == kListening) {
+                      p.mouth = 0;
+                      p.bars = 1;
+                      if (mood_ == 0) { p.w = 84; p.h = 98; p.pupil = 0.6f; Brow(p, -4, -0.05f, 7); Col(p, 0x8CFFD2, 0x1E9BFF); }
+                  }
+                  if (mode == kThinking && mood_ == 0) Moods()[11].set(p);
+                  if (act_ != kActNone) act_fx_ = SetAct(act_, act_t_, p);
+                  return p;
+              }
+
+              void Animate(float dt, float level) {
+                  // Mini oyunlar: yalnizca bostayken ve sakin yuzde
+                  const bool free = mode_ == kIdle && mood_ == 0 && now_ - active_ < 300 && comet_ < 0;
+                  if (!free) {
+                      act_ = kActNone;
+                      next_act_ = now_ + 7;
+                  } else if (act_ != kActNone) {
+                      act_t_ += dt / (act_ == kActWink ? 1.5f : act_ == kActWhistle ? 4.2f : 2.8f);
+                      if (act_t_ >= 1) {
+                          act_ = kActNone;
+                          next_act_ = now_ + 8 + Rnd() * 12;
+                      }
+                  } else if (now_ >= next_act_) {
+                      last_act_ = 1 + (last_act_ + (int)(Rnd() * (kActCount - 2))) % (kActCount - 1);
+                      act_ = (Act)last_act_;
+                      act_t_ = 0;
+                  }
+                  pose_ = Target(mode_);
+                  const float* t = (const float*)&pose_;
+                  const int steps = (int)(dt / 0.009f) + 1;
+                  const float s = dt / steps;
+                  for (int i = 0; i < kVals; i++) {
+                      const bool color = i >= kVals - 6;
+                      const float k = color ? 90 : 240, c = color ? 19 : 19;
+                      for (int n = 0; n < steps; n++) {
+                          vel_[i] += (k * (t[i] - val_[i]) - c * vel_[i]) * s;
+                          val_[i] += vel_[i] * s;
+                      }
+                  }
+                  level_ += (level - level_) * (level > level_ ? 0.7f : 0.35f);
+
+                  // Goz kirpma: hizli kapanir, yavas acilir, bazen cift.
+                  const bool sleepy = mood_ == 18 || (mood_ == 0 && mode_ == kIdle && now_ - active_ > 300);
+                  if (now_ >= next_blink_) {
+                      blink_t_ = 0;
+                      next_blink_ = now_ + (double_blink_ ? 0.3f : 1.8f + Rnd() * 3.6f) * (sleepy ? 1.6f : 1);
+                      double_blink_ = !double_blink_ && Rnd() < 0.18f;
+                  }
+                  blink_t_ += dt;
+                  const float b = blink_t_;
+                  float close = b < 0.07f ? b / 0.07f : b < 0.10f ? 1 : b < 0.26f ? 1 - (b - 0.10f) / 0.16f : 0;
+                  blink_ = close * close * (3 - 2 * close);
+
+                  // Bakis: sicramali goz hareketi, kisa duraklamalar.
+                  if (now_ >= next_gaze_) {
+                      const bool idle = mode_ == kIdle;
+                      next_gaze_ = now_ + 0.5f + Rnd() * (idle ? 2.6f : 1.6f);
+                      const float reach = idle ? 15 : 5;
+                      tx_ = Rnd() < 0.3f ? 0 : (Rnd() * 2 - 1) * reach;
+                      ty_ = Rnd() < 0.4f ? 0 : (Rnd() * 2 - 1) * reach * 0.5f;
+                  }
+                  float tx = tx_, ty = ty_;
+                  if (act_ == kActSly) { tx = act_t_ < 0.5f ? -15 : 15; ty = 3; }
+                  if (act_ == kActWhistle) { tx = sinf(now_ * 2.2f) * 9; ty = -6; }
+                  if (mood_ == 8) { tx = -11; ty = 6; }
+                  if (mode_ == kThinking) { tx = sinf(now_ * 1.5f) * 11; ty = -7; }
+
+                  // Bosta gecen yildiz; gozler onu izler.
+                  if (mode_ != kIdle || mood_ != 0 || sleepy) {
+                      comet_ = -1;
+                      next_comet_ = now_ + 14;
+                  } else if (comet_ < 0 && act_ == kActNone && now_ >= next_comet_) {
+                      comet_ = 0;
+                  }
+                  if (comet_ >= 0) {
+                      comet_ += dt / 3.6f;
+                      tx = comet_ * 30 - 15;
+                      ty = -8;
+                      if (comet_ > 1.15f) { comet_ = -1; next_comet_ = now_ + 18 + Rnd() * 25; }
+                  }
+                  for (int n = 0; n < steps; n++) {
+                      gvx_ += (520 * (tx - gx_) - 40 * gvx_) * s;
+                      gvy_ += (520 * (ty - gy_) - 40 * gvy_) * s;
+                      gx_ += gvx_ * s;
+                      gy_ += gvy_ * s;
+                  }
+
+                  // Dinleme cubuklari
+                  static const float shape[5] = {0.5f, 0.82f, 1, 0.82f, 0.5f};
+                  for (int i = 0; i < 5; i++) {
+                      const float h = 4 + shape[i] * (level_ * 20 * (0.65f + 0.35f * sinf(now_ * 13 + i * 2.1f)) + 2.5f * (1 + sinf(now_ * 3.2f + i * 0.9f)));
+                      bar_[i] += (h - bar_[i]) * 0.45f;
+                  }
+
+                  // Efektler once soner, sonra degisir.
+                  Fx want = Moods()[mood_].fx;
+                  if (mood_ == 0) want = sleepy ? kSleep : mode_ == kThinking ? kDots : act_fx_;
+                  if (want != fx_) {
+                      fx_a_ -= dt * 5;
+                      if (fx_a_ <= 0) { fx_a_ = 0; fx_ = want; }
+                  } else {
+                      fx_a_ = Min(1, fx_a_ + dt * 3);
+                  }
+              }
+
+              // --- cizim ---
+              struct Eye { float x, y, hw, hh, r, top, slope, bot, circ, heart, star, cs, sn, side; Rect box; float iw, ih, arc, curve, solid, px, py, ir, hx, hy, by; };
+              struct Sprite { Fx kind; float x, y, s, a, rot; uint8_t r, g, b; Rect box; };
+
+              static Rect Around(float x, float y, float rx, float ry) {
+                  Rect q = {(int)(x - rx), (int)(y - ry), (int)(x + rx) + 2, (int)(y + ry) + 2};
+                  if (q.x0 < 0) q.x0 = 0;
+                  if (q.y0 < 0) q.y0 = 0;
+                  if (q.x1 > kSize) q.x1 = kSize;
+                  if (q.y1 > kSize) q.y1 = kSize;
+                  return q;
+              }
+              static void Join(Rect& a, const Rect& b) {
+                  if (b.x1 <= b.x0 || b.y1 <= b.y0) return;
+                  if (a.x1 <= a.x0) { a = b; return; }
+                  if (b.x0 < a.x0) a.x0 = b.x0;
+                  if (b.y0 < a.y0) a.y0 = b.y0;
+                  if (b.x1 > a.x1) a.x1 = b.x1;
+                  if (b.y1 > a.y1) a.y1 = b.y1;
+              }
+              void Mix(int x, float r, float g, float b, float a) {
+                  r_[x] += (r - r_[x]) * a;
+                  g_[x] += (g - g_[x]) * a;
+                  b_[x] += (b - b_[x]) * a;
+              }
+              void Add(int x, float r, float g, float b, float a) {
+                  r_[x] += r * a;
+                  g_[x] += g * a;
+                  b_[x] += b * a;
+              }
+              float Glow(float d) const {
+                  const int i = (int)(d * ((kGlowN - 1) / kGlowR));
+                  return i >= kGlowN ? 0 : glow_[i < 0 ? 0 : i];
+              }
+
+              static float HeartSdf(float x, float y) {  // y yukari, yaklasik 0..1.1
+                  x = Abs(x);
+                  if (y + x > 1) return Sqrt(Sq(x - 0.25f) + Sq(y - 0.75f)) - 0.353553f;
+                  const float m = 0.5f * Max(x + y, 0);
+                  const float d = Sqrt(Min(Sq(x) + Sq(y - 1), Sq(x - m) + Sq(y - m)));
+                  return x > y ? d : -d;
+              }
+              static float StarSdf(float x, float y, float r) {  // bes koseli, y yukari
+                  x = Abs(x);
+                  float k = 2 * Max(0.809017f * x - 0.587785f * y, 0);
+                  x -= k * 0.809017f; y += k * 0.587785f;
+                  k = 2 * Max(-0.809017f * x - 0.587785f * y, 0);
+                  x += k * 0.809017f; y += k * 0.587785f;
+                  x = Abs(x);
+                  y -= r;
+                  const float bx = 0.5f * 0.587785f, by = 0.5f * 0.809017f - 1;
+                  float h = (x * bx + y * by) / (bx * bx + by * by);
+                  h = h < 0 ? 0 : h > r ? r : h;
+                  const float d = Sqrt(Sq(x - bx * h) + Sq(y - by * h));
+                  return y * bx - x * by > 0 ? d : -d;
+              }
+
+              void DrawEye(const Eye& e, const Pose& p, int y) {
+                  const float dy = y + 0.5f - e.y;
+                  for (int x = e.box.x0; x < e.box.x1; x++) {
+                      const float dx = x + 0.5f - e.x;
+                      const float u = e.cs * dx + e.sn * dy, v = e.cs * dy - e.sn * dx;
+                      // yuvarlak kose dikdortgen
+                      const float qx = Abs(u) - e.hw + e.r, qy = Abs(v) - e.hh + e.r;
+                      float d;
+                      if (qx > 0 && qy > 0) d = Sqrt(qx * qx + qy * qy) - e.r;
+                      else d = Max(qx, qy) - e.r;
+                      const float reach = lite_ ? 7 : kGlowR;
+                      if (d > reach && e.solid < 0.05f) continue;
+                      const float lid = v - e.top - e.slope * u * e.side;  // ust kapaktan uzaklik
+                      d = SMax(d, -lid, 7);
+                      if (e.bot < e.hh + 6) d = SMax(d, e.circ - Sqrt(u * u + Sq(v - e.bot - e.circ)), 8);
+                      if (e.heart > 0.01f) {
+                          const float s = e.hw * 1.62f;
+                          d += (HeartSdf(u / s, 0.56f - v / s) * s - 2 - d) * Min(e.heart, 1);
+                      }
+                      if (e.star > 0.01f) d += (StarSdf(u, -v - 2, e.hw - 5) - 5 - d) * Min(e.star, 1);
+                      if (e.arc > 0.01f) {  // kapali goz: kalin yay
+                          const float aw = e.hw * 0.82f;
+                          float n = (u < -aw ? -aw : u > aw ? aw : u) / aw;
+                          const float sl = 2 * e.curve * n / aw;
+                          float cu = u + sl * (v - e.curve * (n * n - 0.5f)) / (1 + sl * sl);  // egride en yakin nokta
+                          cu = cu < -aw ? -aw : cu > aw ? aw : cu;
+                          n = cu / aw;
+                          d += (Sqrt(Sq(u - cu) + Sq(v - e.curve * (n * n - 0.5f))) - 7 + 2.2f * n * n - d) * Min(e.arc, 1);
+                      }
+                      if (d >= reach) continue;
+                      const float t = Sat(v * e.ih * 0.5f + 0.5f);
+                      const float r0 = p.c[0] + (p.c[3] - p.c[0]) * t, g0 = p.c[1] + (p.c[4] - p.c[1]) * t, b0 = p.c[2] + (p.c[5] - p.c[2]) * t;
+                      if (d > -1) Add(x, r0, g0, b0, Glow(Max(d, 0)) * (1 - Sat(0.5f - d)) * (lite_ ? 0.7f : 1));
+                      const float cover = Sat(0.5f - d);
+                      if (cover <= 0) continue;
+                      const float in = Sat(-d * 0.085f);
+                      const float shade = 0.72f + 0.28f * Max(in * (2 - in), e.arc);
+                      float r = r0 * shade, g = g0 * shade, b = b0 * shade;
+                      if (e.solid < 0.99f) {
+                          // Canli goz: koyu ust, isikli alt, iris halkasi ve gozbebegi
+                          const float k1 = 0.16f + 0.16f * t, k2 = 0.1f + 0.62f * t * t;
+                          float ir = p.c[0] * k1 + p.c[3] * k2, ig = p.c[1] * k1 + p.c[4] * k2, ib = p.c[2] * k1 + p.c[5] * k2;
+                          const float iy = v - e.py, rr = Sqrt(Sq(u - e.px) + Sq(iy * 0.88f)) * e.ir;
+                          const float ring = Sat(1 - Abs(rr - 0.84f) * 4.2f), low = Sat(iy * e.ir * 1.25f - 0.1f) * Sat((1.02f - rr) * 5);
+                          const float k3 = ring * ring * 0.5f + low * 0.95f;
+                          ir += p.c[0] * k3; ig += p.c[1] * k3; ib += p.c[2] * k3;
+                          const float dark = Sat((p.pupil - rr) * 9) * 0.94f;
+                          ir += (5 - ir) * dark; ig += (6 - ig) * dark; ib += (20 - ib) * dark;
+                          const float fall = Sat(0.35f + lid * e.ih * 1.7f);  // kapak golgesi
+                          ir *= fall; ig *= fall; ib *= fall;
+                          const float rim = Sat(1 + d * 0.3f) * 0.9f;         // parlak kenar
+                          ir += (p.c[0] + (p.c[3] - p.c[0]) * t * 0.6f - ir) * rim;
+                          ig += (p.c[1] + (p.c[4] - p.c[1]) * t * 0.6f - ig) * rim;
+                          ib += (p.c[2] + (p.c[5] - p.c[2]) * t * 0.6f - ib) * rim;
+                          r += (ir - r) * (1 - e.solid); g += (ig - g) * (1 - e.solid); b += (ib - b) * (1 - e.solid);
+                      }
+                      // isik yansimalari
+                      const float mask = Sat((-d - 2.5f) * 0.4f) * (1 - Min(e.arc * 2, 1));
+                      if (mask > 0) {
+                          const float big = Sat(e.hw * 0.24f + 0.5f - Sqrt(Sq(u - e.hx) + Sq((v - e.hy) * 0.86f)));
+                          const float mid = Sat(e.hw * 0.12f + 0.5f - Sqrt(Sq(u + e.hx * 1.05f) + Sq(v - e.by)));
+                          const float dot = Sat(e.hw * 0.065f + 0.5f - Sqrt(Sq(u + e.hx * 0.45f) + Sq(v - e.by - e.hh * 0.17f)));
+                          float white = Max(big, Max(mid * 0.85f, dot * 0.7f));
+                          if (e.solid > 0.01f) white = Max(white, Sat(1 - Sq(u * e.iw * 1.05f + 0.1f) - Sq(v * e.ih * 2 + 1.24f)) * 0.3f * e.solid);
+                          white *= mask;
+                          r += (255 - r) * white; g += (255 - g) * white; b += (255 - b) * white;
+                      }
+                      Mix(x, r > 255 ? 255 : r, g > 255 ? 255 : g, b > 255 ? 255 : b, cover);
+                  }
+              }
+
+              struct Brw { float x, y, cs, sn, hw, curve; Rect box; };
+              void DrawBrow(const Brw& w, const Pose& p, int y) {
+                  const float dy = y + 0.5f - w.y, a = Sat(p.brow);
+                  for (int x = w.box.x0; x < w.box.x1; x++) {
+                      const float dx = x + 0.5f - w.x, u = w.cs * dx + w.sn * dy, v = w.cs * dy - w.sn * dx;
+                      const float cu = u < -w.hw ? -w.hw : u > w.hw ? w.hw : u, n = cu / w.hw;
+                      const float d = Sqrt(Sq(u - cu) + Sq(v - w.curve * (n * n - 0.5f))) - 4.3f + 1.3f * n * n;
+                      if (d >= 9) continue;
+                      if (d > 0) Add(x, p.c[0], p.c[1], p.c[2], Glow(d * 2.2f) * 0.5f * a);
+                      const float c = Sat(0.5f - d) * a;
+                      if (c > 0) Mix(x, p.c[0] * 0.95f, p.c[1] * 0.95f, p.c[2] * 0.95f, c);
+                  }
+              }
+
+              // Gunes gozlugu yukaridan kayarak iner
+              void DrawGlasses(const Pose& p, float cx, float cy, const Rect& box, int y) {
+                  const float v0 = y + 0.5f - cy, shine = now_ * 0.33f - floorf(now_ * 0.33f);
+                  for (int x = box.x0; x < box.x1; x++) {
+                      const float dx = x + 0.5f - cx, v = p.rot == 0 ? v0 : v0 - dx * p.rot;
+                      const float u = Abs(dx) - 51;
+                      const float hh = 31 - u * 0.05f, qx = Abs(u) - 44 + 21, qy = Abs(v) - hh + 21;
+                      float d = (qx > 0 && qy > 0 ? Sqrt(qx * qx + qy * qy) : Max(qx, qy)) - 21;
+                      d = Min(d, Max(Abs(dx) - 14, Abs(v + 15 + Sq(dx) * 0.02f) - 4.5f));
+                      if (d >= 13) continue;
+                      const float t = Sat(v * 0.016f + 0.5f);
+                      if (d > 0) Add(x, p.c[0], p.c[1], p.c[2], Glow(d * 1.6f) * 0.75f);
+                      const float c = Sat(0.5f - d);
+                      if (c <= 0) continue;
+                      const float rim = Sat(1 + (d + 2.2f) * 0.8f);
+                      const float s1 = (dx + v * 0.75f + 150) - shine * 520, streak = Sat(1 - Abs(s1) * 0.07f) * 0.55f + Sat(1 - Abs(s1 - 24) * 0.17f) * 0.35f;
+                      float r = 12 + p.c[3] * 0.34f * t, g = 12 + p.c[4] * 0.34f * t, b = 24 + p.c[5] * 0.36f * t;
+                      const float top = Sat(0.55f - t * 1.5f) * 0.3f + streak;
+                      r += (255 - r) * top; g += (255 - g) * top; b += (255 - b) * top;
+                      r += (p.c[0] - r) * rim; g += (p.c[1] - g) * rim; b += (p.c[2] - b) * rim;
+                      Mix(x, r, g, b, c);
+                  }
+              }
+
+              float Mid(const Pose& p, float my, float n) const {
+                  return my + p.curve * (0.5f - n * n) + p.tilt * n + (p.wave > 0.1f ? p.wave * sinf(n * 6.3f + now_ * 3) : 0);
+              }
+              void DrawMouth(const Pose& p, float mx, float my, const Rect& box, int y, float open) {
+                  const float hw = Max(p.mw, 2), ihw = 1 / hw, th = 4.3f, a = Sat(p.mouth);
+                  const float inner = Sat((open - 5) / 6);
+                  for (int x = box.x0; x < box.x1; x++) {
+                      const float u = x + 0.5f - mx;
+                      const float v = y + 0.5f;
+                      const float n0 = (u < -hw ? -hw : u > hw ? hw : u) * ihw, h0 = open * Sqrt(1 - n0 * n0);
+                      const float m0 = Mid(p, my, n0), slope = (-2 * p.curve * n0 + p.tilt) * ihw;
+                      const float off = v < m0 - h0 * 0.35f ? v - m0 + h0 * 0.35f : v > m0 + h0 * 0.65f ? v - m0 - h0 * 0.65f : 0;
+                      float cu = u + slope * off / (1 + slope * slope);  // egride en yakin nokta
+                      cu = cu < -hw ? -hw : cu > hw ? hw : cu;
+                      const float n = cu * ihw, prof = Sqrt(1 - n * n), mid = Mid(p, my, n);
+                      const float up = mid - open * 0.35f * prof, lo = mid + open * 0.65f * prof;
+                      const float dv = Max(up - v, v - lo);
+                      float d = dv > 0 || u != cu ? Sqrt(Sq(u - cu) + Sq(Max(dv, 0))) : dv;
+                      if (open > 2.5f && d > 0) {  // acik agiz: elips dudaga en yakin nokta (2 Newton adimi)
+                          const float h = v < m0 ? open * 0.35f : open * 0.65f, q = Max(h, hw * 0.5f);
+                          float c = u * ihw, sn = (v - m0) / q, l = 1 / Max(Sqrt(c * c + sn * sn), 0.01f), ex = 0, ey = 0;
+                          c *= l; sn *= l;
+                          for (int k = 0; k < 3; k++) {
+                              ex = u - hw * c;
+                              ey = v - (my + p.curve * (0.5f - c * c) + p.tilt * c + h * sn);
+                              if (k == 2) break;
+                              const float tx = -hw * sn, ty = h * c + sn * (2 * p.curve * c - p.tilt);
+                              float st = (ex * tx + ey * ty) / Max(tx * tx + ty * ty, 1);
+                              st = st < -0.5f ? -0.5f : st > 0.5f ? 0.5f : st;
+                              const float c2 = c - sn * st, s2 = sn + c * st;
+                              l = 1 / Sqrt(c2 * c2 + s2 * s2);
+                              c = c2 * l; sn = s2 * l;
+                          }
+                          d = Sqrt(ex * ex + ey * ey);
+                      }
+                      const float ed = d;
+                      d -= th;
+                      if (d >= 13) continue;
+                      const float r = p.c[0], g = p.c[1], b = p.c[2];
+                      if (d > 0) Add(x, r, g, b, Glow(d * 1.5f) * 0.55f * a);
+                      const float cover = Sat(0.5f - d) * a;
+                      if (cover <= 0) continue;
+                      float cr = r, cg = g, cb = b;
+                      const float hole = Sat(-ed + 0.5f) * inner;
+                      if (hole > 0) {
+                          float ir = 74, ig = 12, ib = 46;
+                          const float ty = lo - Min(open * 0.42f, 9) * Sat(p.tongue);
+                          const float tt = Sat(p.tongue) * Sat(3 * (1.1f - Sqrt(Sq(n * 1.613f) + Sq((v - ty - 5) * 0.111f))));
+                          ir += (255 - ir) * tt; ig += (98 - ig) * tt; ib += (132 - ib) * tt;
+                          if (p.teeth > 0.05f) {
+                              float w = Sat(Min(open * 0.3f, 7.5f) * Min(p.teeth, 1) - (v - up) + 0.5f);
+                              if (p.teeth > 1.2f) {  // sikilmis disler
+                                  const float gap = Abs(n * 3.5f - floorf(n * 3.5f) - 0.5f);
+                                  w = Sat((p.teeth - 1.2f) * 2) * Sat((0.47f - gap) * 12 + 0.35f) + w * 0;
+                              }
+                              ir += (250 - ir) * w; ig += (250 - ig) * w; ib += (255 - ib) * w;
+                          }
+                          cr += (ir - cr) * hole; cg += (ig - cg) * hole; cb += (ib - cb) * hole;
+                      }
+                      Mix(x, cr, cg, cb, cover);
+                  }
+              }
+
+              void DrawSprite(const Sprite& s, int y) {
+                  const float is = 1 / s.s, cs = cosf(s.rot) * is, sn = sinf(s.rot) * is, dy = y + 0.5f - s.y;
+                  for (int x = s.box.x0; x < s.box.x1; x++) {
+                      const float dx = x + 0.5f - s.x;
+                      const float u = cs * dx + sn * dy, v = cs * dy - sn * dx;  // ~ -1..1
+                      float d;
+                      switch (s.kind) {
+                          case kHearts: d = HeartSdf(u * 0.6f, 0.55f - v * 0.6f) / 0.6f; break;
+                          case kSparkles: {  // dort uclu isilti
+                              const float q = Sqrt(Abs(u)) + Sqrt(Abs(v));
+                              d = (q - 1) * 0.55f;
+                              break;
+                          }
+                          case kTears: {  // damla
+                              const float k = Sat((0.35f - v) / 1.35f);
+                              const float rad = 0.62f * (1 - k * k);
+                              d = v > 0.35f ? Sqrt(u * u + Sq(v - 0.35f)) - 0.62f : Abs(u) - rad * 0.96f;
+                              if (v < -1) d = Sqrt(u * u + Sq(v + 1));
+                              break;
+                          }
+                          case kSleep: {  // Z harfi
+                              const float cx = u < -0.6f ? -0.6f : u > 0.6f ? 0.6f : u;
+                              const float bar = Sqrt(Sq(u - cx) + Sq(Abs(v) - 0.7f));
+                              float h = (-(u) * 0.6f + v * 0.7f) / 0.85f;
+                              h = h < -1 ? -1 : h > 1 ? 1 : h;
+                              d = Min(bar, Sqrt(Sq(u + 0.6f * h) + Sq(v - 0.7f * h))) - 0.17f;
+                              break;
+                          }
+                          case kQuestion: {
+                              const float ay = v + 0.45f;
+                              float q = u < 0 && ay > 0 ? Min(Sqrt(Sq(u + 0.4f) + ay * ay), Sqrt(u * u + Sq(ay - 0.4f))) : Abs(Sqrt(u * u + ay * ay) - 0.4f);
+                              const float cy = v < -0.05f ? -0.05f : v > 0.25f ? 0.25f : v;
+                              q = Min(q, Sqrt(u * u + Sq(v - cy)));
+                              d = Min(q - 0.16f, Sqrt(u * u + Sq(v - 0.74f)) - 0.2f);
+                              break;
+                          }
+                          case kBang: {
+                              const float cy = v < -0.8f ? -0.8f : v > 0.2f ? 0.2f : v;
+                              d = Min(Sqrt(u * u + Sq(v - cy)) - 0.15f + 0.08f * (cy + 0.3f) * 1.2f, Sqrt(u * u + Sq(v - 0.72f)) - 0.2f);
+                              break;
+                          }
+                          case kNotes: {
+                              const float cy = v < -0.8f ? -0.8f : v > 0.55f ? 0.55f : v;
+                              const float h = Sat(((u - 0.08f) * 0.5f + (v + 0.8f) * 0.42f) / 0.43f);
+                              d = Min(Sqrt(Sq(u + 0.2f) + Sq((v - 0.6f) * 1.25f)) - 0.33f, Sqrt(Sq(u - 0.08f) + Sq(v - cy)) - 0.09f);
+                              d = Min(d, Sqrt(Sq(u - 0.08f - 0.5f * h) + Sq(v + 0.8f - 0.42f * h)) - 0.12f);
+                              break;
+                          }
+                          default: d = Sqrt(u * u + v * v) - 1; break;
+                      }
+                      d *= s.s;
+                      if (d >= 9) continue;
+                      if (d > 0) Add(x, s.r, s.g, s.b, Glow(d * 2.3f) * 0.7f * s.a);
+                      const float c = Sat(0.5f - d) * s.a;
+                      if (c > 0) Mix(x, s.r + (255 - s.r) * 0.25f, s.g + (255 - s.g) * 0.25f, s.b + (255 - s.b) * 0.25f, c);
+                  }
+              }
+
+              int MakeSprites(Sprite* out, const Pose& p, const Eye* e) {
+                  int n = 0;
+                  auto put = [&](Fx k, float x, float y, float s, float a, float rot, int r, int g, int b) {
+                      if (a < 0.02f || n >= 6) return;
+                      out[n++] = {k, x, y, s, Sat(a), rot, (uint8_t)r, (uint8_t)g, (uint8_t)b, Around(x, y, s * 1.3f + 9, s * 1.3f + 9)};
+                  };
+                  auto frac = [](float x) { return x - floorf(x); };
+                  const float t = now_;
+                  switch (fx_) {
+                      case kHearts:
+                          for (int i = 0; i < 3; i++) {
+                              const float q = frac(t * 0.42f + i * 0.333f);
+                              const float bx = i == 0 ? 20 : i == 1 ? 220 : 120;
+                              put(kHearts, bx + sinf(q * 7 + i * 2) * 7, 150 - q * (i == 2 ? 128 : 112), 6 + 4.5f * sinf(q * 3.14f), fx_a_ * sinf(q * 3.14f) * 1.3f, sinf(q * 6 + i) * 0.3f, 255, 86, 150);
+                          }
+                          break;
+                      case kSparkles: {
+                          static const float pos[3][2] = {{17, 42}, {224, 60}, {208, 172}};
+                          for (int i = 0; i < 3; i++) {
+                              const float q = frac(t * 0.62f + i * 0.37f), a = sinf(q * 3.14159f);
+                              put(kSparkles, pos[i][0], pos[i][1], 4 + 10 * a, fx_a_ * a * 1.4f, 0, 255, 240, 170);
+                          }
+                          break;
+                      }
+                      case kTears:
+                          for (int i = 0; i < 4; i++) {
+                              const float q = frac(t * 0.75f + (i / 2) * 0.5f + (i % 2) * 0.23f);
+                              const Eye& o = e[i % 2];
+                              put(kTears, o.x + o.side * -9, o.y + o.hh - 6 + q * q * 66, 8.5f * Min(1, q * 5), fx_a_ * (1 - Sat((q - 0.75f) * 4)), 0, 120, 205, 255);
+                          }
+                          break;
+                      case kSleep:
+                          for (int i = 0; i < 3; i++) {
+                              const float q = frac(t * 0.27f + i * 0.333f);
+                              put(kSleep, 178 + q * 34 + sinf(q * 8) * 5, 78 - q * 46, 5 + q * 8, fx_a_ * sinf(q * 3.14159f) * 1.2f, 0.12f * sinf(q * 6), 182, 168, 255);
+                          }
+                          break;
+                      case kDots:
+                          for (int i = 0; i < 3; i++) {
+                              const float a = 0.5f + 0.5f * sinf(t * 5.2f - i * 0.95f);
+                              put(kDots, 105 + i * 15, 40 - a * 6, 3 + 1.8f * a, fx_a_ * (0.35f + 0.65f * a), 0, (int)p.c[0], (int)p.c[1], (int)p.c[2]);
+                          }
+                          break;
+                      case kSweat: {
+                          const float q = frac(t * 0.45f);
+                          put(kTears, 221, 42 + q * 26, 9 * Min(1, q * 4), fx_a_ * (1 - Sat((q - 0.7f) * 3.3f)), 0, 150, 220, 255);
+                          break;
+                      }
+                      case kQuestion:
+                          put(kQuestion, 121 + sinf(t * 2) * 2, 40 + sinf(t * 3.1f) * 2, 15, fx_a_, 0.18f + sinf(t * 2.3f) * 0.12f, (int)p.c[0], (int)p.c[1], (int)p.c[2]);
+                          break;
+                      case kBang:
+                          put(kBang, 222, 46, 16 + 2.5f * sinf(t * 9), fx_a_, 0.14f, 255, 226, 110);
+                          break;
+                      case kNotes:
+                          for (int i = 0; i < 3; i++) {
+                              const float q = frac(t * 0.36f + i * 0.333f);
+                              put(kNotes, 198 + q * 26, 166 - q * 112 + sinf(q * 9) * 6, 9 + 5 * q, fx_a_ * sinf(q * 3.14159f) * 1.4f, sinf(q * 8) * 0.25f, i == 1 ? 255 : 130, i == 1 ? 150 : 240, i == 1 ? 210 : 255);
+                          }
+                          break;
+                      case kSteam:
+                          for (int i = 0; i < 4; i++) {
+                              const float q = frac(t * 0.9f + (i / 2) * 0.5f), sd = i % 2 ? 1 : -1;
+                              put(kDots, 120 + sd * (94 + q * 16), 44 - q * 24, 3 + q * 5, fx_a_ * (1 - q) * 0.55f, 0, 255, 120, 96);
+                          }
+                          break;
+                      default: break;
+                  }
+                  if (comet_ >= 0) {
+                      for (int i = 4; i >= 0; i--) {
+                          const float q = comet_ - i * 0.022f;
+                          if (q < 0) continue;
+                          put(i ? kDots : kSparkles, -12 + q * 264, 34 - sinf(q * 3.14159f) * 10, i ? 3.4f - i * 0.55f : 12, i ? 0.55f - i * 0.1f : 1, 0, 255, 222, 110);
+                      }
+                  }
+                  return n;
+              }
+
+              Rect Draw() {
+                  const Pose& p = *(const Pose*)val_;
+                  const float breath = floorf(sinf(now_ * 1.7f) * 5.6f + 0.5f) * 0.25f;
+                  // Goze gorunur bir degisiklik yoksa yeniden cizme: bosta islemciyi rahatlatir.
+                  uint32_t key = 2166136261u;
+                  auto mixin = [&](float v) { key = (key ^ (uint32_t)(int)floorf(v)) * 16777619u; };
+                  for (int i = 0; i < kVals; i++) mixin(val_[i] * (Abs(val_[i]) < 2 ? 64 : 4));
+                  mixin(gx_ * 4); mixin(gy_ * 4); mixin(blink_ * 40); mixin(breath * 4);
+                  const bool moving = (fx_ != kNone && fx_a_ > 0.02f) || comet_ >= 0 || mode_ == kSpeaking || mode_ == kListening || p.glass > 0.02f || p.wave > 0.1f ||
+                                      mood_ == 2 || mood_ == 5 || mood_ == 7 || now_ - mood_since_ < 1;
+                  if (!moving && key == drawn_) return {0, 0, 0, 0};
+                  drawn_ = key;
+                  const float talk = mode_ == kSpeaking ? level_ : 0;
+                  const float bounce = mood_ == 2 ? sinf(now_ * 17) * 2 : 0;  // gulerken titresim
+                  const float cs = cosf(p.rot), sn = sinf(p.rot);
+                  const float beat = p.heart > 0.05f ? powf(Max(sinf(now_ * 7.5f), 0), 4) * 0.07f * p.heart : 0;
+                  const float since = now_ - mood_since_;
+                  const float shake = mood_ == 5 ? sinf(now_ * 46) * (since < 0.7f ? 3.2f : 0.9f) : mood_ == 10 ? sinf(now_ * 60) * (since < 0.9f ? 2.4f : 0) : 0;
+                  const float jump = mood_ == 9 && since < 0.45f ? -sinf(since * 6.98f) * 9 : 0;
+                  const float oy = breath + bounce + jump - talk * 2.5f;
+
+                  Eye e[2];
+                  for (int i = 0; i < 2; i++) {
+                      const float side = i ? 1 : -1;
+                      const float near = 1 + side * gx_ * 0.0055f;  // bakilan yondeki goz buyur
+                      const float ex = side * p.sep + gx_ * 0.45f + shake, ey = p.y - 115 + gy_ * 0.45f + p.gy;
+                      Eye& o = e[i];
+                      o.side = -side;
+                      o.cs = cs; o.sn = sn;
+                      o.x = 120 + cs * ex - sn * ey;
+                      o.y = 115 + sn * ex + cs * ey + oy;
+                      const float mult = (i ? p.hr : p.hl) * near;
+                      const float arc = Sat(i ? p.ar : p.al), shut = blink_ * (1 - arc);
+                      o.hw = Max(p.w * 0.5f * near * (1 + 0.08f * shut + beat), 4);
+                      o.hh = Max(p.h * 0.5f * mult * (1 - 0.93f * shut) * (1 + talk * 0.03f + beat), 3);
+                      o.r = Min(p.r, Min(o.hw, o.hh) - 0.1f);
+                      o.top = -o.hh + 2 * o.hh * (i ? p.tr : p.tl);
+                      o.slope = p.la * (1 - shut);
+                      const float bl = i ? p.br : p.bl;
+                      o.bot = o.hh - 2 * o.hh * bl;
+                      o.circ = o.hw * 1.5f;
+                      o.arc = arc;
+                      o.curve = p.ac * (1 - 0.25f * blink_);
+                      o.iw = 1 / o.hw;
+                      o.ih = 1 / o.hh;
+                      o.heart = p.heart * (1 - blink_);
+                      o.star = p.star * (1 - blink_);
+                      o.solid = Max(arc, Max(o.heart, o.star));
+                      o.px = gx_ * 0.62f;
+                      o.py = gy_ * 0.8f + o.hh * 0.04f;
+                      o.ir = 1 / Max(o.hw * 0.86f, 4);
+                      const float lidTop = Max(-o.hh, o.top + o.slope * o.side * o.hw * 0.3f);
+                      o.hx = o.hw * 0.32f - gx_ * 0.1f;
+                      o.hy = Min(lidTop + o.hh * 0.5f, o.hh * 0.3f);
+                      o.by = o.hh * 0.4f;
+                      const float grow = o.star > 0.05f || o.heart > 0.05f ? 6 : 0;
+                      o.box = Around(o.x, o.y, o.hw + kGlowR + grow, Max(o.hh, grow ? o.hw : 0) + kGlowR + Abs(p.rot) * o.hw);
+                  }
+
+                  const float open = Max(p.open, 0) * (1 - 0.45f * Sat(talk * 2)) + talk * 25;
+                  const float mx = 120 + gx_ * 0.4f - sn * 56 + shake, my = p.my + gy_ * 0.4f + oy;
+                  Rect mouth = {0, 0, 0, 0}, bars = {0, 0, 0, 0};
+                  if (p.mouth > 0.02f) mouth = Around(mx, my + open * 0.15f, p.mw + 18, Abs(p.curve) * 0.6f + Abs(p.tilt) + p.wave + open * 0.65f + 18);
+                  if (p.bars > 0.02f) bars = Around(mx, 172, 46, 38);
+                  Brw brow[2];
+                  for (int i = 0; i < 2; i++) {
+                      const float side = i ? 1 : -1, ang = p.ba * -side + p.rot;
+                      const float bx = side * (p.sep + 1) + gx_ * 0.5f + shake, yy = Max(p.y - 115 - 46 - 13 + p.by + (i ? 0 : p.bl2), -115 + 9) + gy_ * 0.35f;
+                      brow[i] = {120 + cs * bx - sn * yy, 115 + sn * bx + cs * yy + oy, cosf(ang), sinf(ang), 25, p.bc, {0, 0, 0, 0}};
+                      if (p.brow > 0.03f) brow[i].box = Around(brow[i].x, brow[i].y, 38, 15 + Abs(ang) * 28 + Abs(p.bc));
+                  }
+                  Rect glasses = {0, 0, 0, 0};
+                  const float gcy = p.y + 2 + oy - 130 * (1 - Min(p.glass, 1.06f));
+                  if (p.glass > 0.02f) glasses = Around(120 + gx_ * 0.3f, gcy, 112, 46 + Abs(p.rot) * 100);
+                  Rect cheek[2] = {{0, 0, 0, 0}, {0, 0, 0, 0}};
+                  float chx[2];
+                  const float chy = 148 + oy + gy_ * 0.5f;
+                  for (int i = 0; i < 2; i++) {
+                      chx[i] = 120 + (i ? 91 : -91) + gx_ * 0.7f;
+                      if (p.cheek > 0.02f) cheek[i] = Around(chx[i], chy, 23, 14);
+                  }
+                  Sprite sp[6];
+                  const int ns = MakeSprites(sp, p, e);
+
+                  Rect cur = {0, 0, 0, 0};
+                  Join(cur, e[0].box); Join(cur, e[1].box); Join(cur, mouth); Join(cur, bars);
+                  Join(cur, cheek[0]); Join(cur, cheek[1]);
+                  for (int i = 0; i < ns; i++) Join(cur, sp[i].box);
+                  Join(cur, brow[0].box); Join(cur, brow[1].box); Join(cur, glasses);
+                  Rect dirty = cur;
+                  Join(dirty, prev_);
+                  prev_ = cur;
+
+                  static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+                  auto hit = [](const Rect& q, int y) { return y >= q.y0 && y < q.y1; };
+                  for (int y = dirty.y0; y < dirty.y1; y++) {
+                      const int w = dirty.x1 - dirty.x0;
+                      memset(r_ + dirty.x0, 0, w * 4);
+                      memset(g_ + dirty.x0, 0, w * 4);
+                      memset(b_ + dirty.x0, 0, w * 4);
+                      for (int i = 0; i < 2; i++) {
+                          if (!hit(cheek[i], y)) continue;
+                          for (int x = cheek[i].x0; x < cheek[i].x1; x++) {
+                              const float q = 1 - Sq((x - chx[i]) * 0.04545f) - Sq((y - chy) * 0.0769f);
+                              if (q > 0) Add(x, 255, 84, 140, q * q * 0.62f * p.cheek);
+                          }
+                      }
+                      for (int i = 0; i < 2; i++)
+                          if (hit(e[i].box, y)) DrawEye(e[i], p, y);
+                      for (int i = 0; i < 2; i++)
+                          if (hit(brow[i].box, y)) DrawBrow(brow[i], p, y);
+                      if (hit(glasses, y)) DrawGlasses(p, 120 + gx_ * 0.3f, gcy, glasses, y);
+                      if (hit(mouth, y)) DrawMouth(p, mx, my, mouth, y, open);
+                      if (hit(bars, y)) {
+                          for (int x = bars.x0; x < bars.x1; x++) {
+                              const float u = x + 0.5f - mx;
+                              int k = (int)floorf(u / 12 + 2.5f);
+                              k = k < 0 ? 0 : k > 4 ? 4 : k;
+                              const float du = u - (k - 2) * 12, dv = Max(Abs(y + 0.5f - 172) - bar_[k] * p.bars, 0);
+                              const float d = Sqrt(du * du + dv * dv) - 3.3f;
+                              if (d > 0) Add(x, p.c[0], p.c[1], p.c[2], Glow(d * 1.9f) * 0.5f * Sat(p.bars));
+                              const float c = Sat(0.5f - d) * Sat(p.bars);
+                              if (c > 0) Mix(x, p.c[0], p.c[1], p.c[2], c);
+                          }
+                      }
+                      for (int i = 0; i < ns; i++)
+                          if (hit(sp[i].box, y)) DrawSprite(sp[i], y);
+
+                      uint16_t* row = fb_ + y * kSize;
+                      for (int x = dirty.x0; x < dirty.x1; x++) {
+                          // 4x4 dither: RGB565 ekranda renk basamaklarini gizler
+                          const float q = bayer[y & 3][x & 3] * 0.0625f;
+                          int r = (int)(r_[x] * 0.12157f + q), g = (int)(g_[x] * 0.24706f + q), b = (int)(b_[x] * 0.12157f + q);
+                          if (r > 31) r = 31;
+                          if (g > 63) g = 63;
+                          if (b > 31) b = 31;
+                          row[x] = (uint16_t)((r < 0 ? 0 : r) << 11 | (g < 0 ? 0 : g) << 5 | (b < 0 ? 0 : b));
+                      }
+                  }
+                  return dirty;
+              }
+          };
+
+          #if defined(__XTENSA__)
+          #pragma GCC pop_options
+          #endif
+          NOVA_EOF
+
+          cat > main/boards/nova-robot/nova_core.h <<'NOVA_EOF'
+          // Nova'nin hatirlatma, aliskanlik, odaklanma ve komut mantigi.
+          // Donanima bagli degildir; bilgisayarda da test edilebilir.
+          #pragma once
+          #include <cJSON.h>
+          #include <stdint.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <string>
+          #include <vector>
+
+          class NovaCore {
+          public:
+              static constexpr int64_t kTzOffset = 3 * 3600;  // Turkiye: UTC+3
+              static constexpr size_t kMaxReminders = 15, kMaxHabits = 10, kMaxText = 90;
+
+              struct Reminder { int id; int64_t due; bool daily; std::string text; };
+              struct Habit { std::string name; int last_day; int streak; };
+              struct Fired { std::string title, text; };
+
+              bool dirty = false;  // kaydedilmesi gereken degisiklik var
+
+              static bool ClockValid(int64_t now) { return now > 1700000000; }
+              static int Day(int64_t now) { return (int)((now + kTzOffset) / 86400); }
+              static int MinuteOfDay(int64_t now) { return (int)((now + kTzOffset) % 86400 / 60); }
+              static std::string HhMm(int64_t t) {
+                  char b[16];
+                  const int m = MinuteOfDay(t);
+                  snprintf(b, sizeof(b), "%02d:%02d", m / 60, m % 60);
+                  return b;
+              }
+              static std::string Trim(const std::string& s) {
+                  const size_t a = s.find_first_not_of(" \t\r\n");
+                  if (a == std::string::npos) return "";
+                  return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
+              }
+              // UTF-8 karakterini ortadan bolmeden kisaltir, satir sonlarini temizler.
+              static std::string Clip(std::string s, size_t max = kMaxText) {
+                  for (auto& c : s)
+                      if ((unsigned char)c < 0x20) c = ' ';
+                  s = Trim(s);
+                  if (s.size() <= max) return s;
+                  while (max > 0 && ((unsigned char)s[max] & 0xC0) == 0x80) max--;
+                  return s.substr(0, max);
+              }
+              static bool ParseInt(const std::string& s, int& out) {
+                  if (s.empty() || s.size() > 6) return false;
+                  for (char c : s)
+                      if (c < '0' || c > '9') return false;
+                  out = atoi(s.c_str());
+                  return true;
+              }
+              static bool ParseClock(const std::string& s, int& minute) {
+                  const size_t p = s.find_first_of(":.");
+                  int h, m;
+                  if (p == std::string::npos || s.size() - p != 3 || !ParseInt(s.substr(0, p), h) ||
+                      !ParseInt(s.substr(p + 1), m) || h > 23 || m > 59)
+                      return false;
+                  minute = h * 60 + m;
+                  return true;
+              }
+
+              // --- Hatirlatmalar ---
+              std::string AddReminderIn(int64_t now, int minutes, const std::string& text) {
+                  if (!ClockValid(now)) return "Saat henüz ayarlanmadı, internete bağlanınca tekrar dene.";
+                  if (minutes < 1 || minutes > 43200) return "Süre 1 dakika ile 30 gün arasında olmalı.";
+                  return Add(now + minutes * 60, false, text);
+              }
+              std::string AddReminderAt(int64_t now, int minute, bool daily, const std::string& text) {
+                  if (!ClockValid(now)) return "Saat henüz ayarlanmadı, internete bağlanınca tekrar dene.";
+                  int64_t due = (int64_t)Day(now) * 86400 - kTzOffset + minute * 60;
+                  if (due <= now) due += 86400;
+                  return Add(due, daily, text);
+              }
+              std::string ListReminders(int64_t now) const {
+                  if (reminders_.empty()) return "Hatırlatma yok.";
+                  std::string out;
+                  for (auto& r : reminders_) {
+                      out += std::to_string(r.id) + ") " + When(now, r) + " - " + r.text + "\n";
+                  }
+                  return Trim(out);
+              }
+              std::string DeleteReminder(int id) {
+                  for (size_t i = 0; i < reminders_.size(); i++)
+                      if (reminders_[i].id == id) {
+                          std::string t = reminders_[i].text;
+                          reminders_.erase(reminders_.begin() + i);
+                          dirty = true;
+                          return "Silindi: " + t;
+                      }
+                  return "Bu numarada hatırlatma yok.";
+              }
+              size_t ReminderCount() const { return reminders_.size(); }
+
+              // --- Aliskanliklar ---
+              std::string AddHabit(const std::string& raw) {
+                  const std::string name = Clip(raw, 40);
+                  if (name.empty()) return "Alışkanlığın adını yaz.";
+                  if (Find(name) >= 0) return "Bu alışkanlık zaten var.";
+                  if (habits_.size() >= kMaxHabits) return "En fazla 10 alışkanlık eklenebilir.";
+                  habits_.push_back({name, 0, 0});
+                  dirty = true;
+                  return "Alışkanlık eklendi: " + name;
+              }
+              std::string CompleteHabit(int64_t now, const std::string& key) {
+                  if (!ClockValid(now)) return "Saat henüz ayarlanmadı.";
+                  const int i = Find(Clip(key, 40));
+                  if (i < 0) return "Bu alışkanlığı bulamadım.";
+                  Habit& h = habits_[i];
+                  const int today = Day(now);
+                  if (h.last_day == today) return "Bugün zaten yapılmış: " + h.name;
+                  h.streak = h.last_day == today - 1 ? h.streak + 1 : 1;
+                  h.last_day = today;
+                  dirty = true;
+                  return "Aferin! " + h.name + " tamam (" + std::to_string(h.streak) + " gün üst üste). Bugün " +
+                         std::to_string(DoneToday(now)) + "/" + std::to_string(habits_.size());
+              }
+              std::string DeleteHabit(const std::string& key) {
+                  const int i = Find(Clip(key, 40));
+                  if (i < 0) return "Bu alışkanlığı bulamadım.";
+                  const std::string n = habits_[i].name;
+                  habits_.erase(habits_.begin() + i);
+                  dirty = true;
+                  return "Alışkanlık silindi: " + n;
+              }
+              std::string ListHabits(int64_t now) const {
+                  if (habits_.empty()) return "Alışkanlık yok.";
+                  std::string out = "Bugün " + std::to_string(DoneToday(now)) + "/" + std::to_string(habits_.size()) + "\n";
+                  for (size_t i = 0; i < habits_.size(); i++)
+                      out += std::to_string(i + 1) + ") " + (habits_[i].last_day == Day(now) ? "[x] " : "[ ] ") +
+                             habits_[i].name + "\n";
+                  return Trim(out);
+              }
+              const std::vector<Habit>& habits() const { return habits_; }
+              int DoneToday(int64_t now) const {
+                  int n = 0;
+                  for (auto& h : habits_) n += h.last_day == Day(now);
+                  return n;
+              }
+
+              // --- Odaklanma (pomodoro); up = acilistan beri gecen saniye ---
+              std::string StartFocus(int64_t up, int minutes) {
+                  if (minutes < 1 || minutes > 120) return "Süre 1-120 dakika olmalı.";
+                  focus_end_ = up + minutes * 60;
+                  on_break_ = false;
+                  return std::to_string(minutes) + " dakikalık odaklanma başladı.";
+              }
+              std::string StopFocus() {
+                  const bool was = focus_end_ > 0;
+                  focus_end_ = 0;
+                  return was ? "Odaklanma durduruldu." : "Çalışan bir odaklanma yok.";
+              }
+              int FocusLeft(int64_t up) const { return focus_end_ > up ? (int)(focus_end_ - up) : 0; }
+              bool OnBreak() const { return on_break_; }
+
+              // Saniyede bir, robot bostayken cagrilir; zamani gelen en fazla bir olayi verir.
+              bool Poll(int64_t now, int64_t up, Fired& f) {
+                  if (focus_end_ > 0 && up >= focus_end_) {
+                      if (on_break_) {
+                          focus_end_ = 0;
+                          on_break_ = false;
+                          f = {"Mola bitti", "Hazırsan yeni bir odaklanma başlatalım."};
+                      } else {
+                          focus_end_ = up + 5 * 60;
+                          on_break_ = true;
+                          f = {"Odaklanma bitti", "Harika iş! 5 dakika mola."};
+                      }
+                      return true;
+                  }
+                  if (!ClockValid(now)) return false;
+                  for (size_t i = 0; i < reminders_.size(); i++) {
+                      Reminder& r = reminders_[i];
+                      if (r.due > now) continue;
+                      f = {"Hatırlatma", r.text};
+                      if (r.daily) {
+                          while (r.due <= now) r.due += 86400;
+                      } else {
+                          reminders_.erase(reminders_.begin() + i);
+                      }
+                      dirty = true;
+                      return true;
+                  }
+                  return false;
+              }
+
+              // --- Kalici kayit ---
+              std::string Save() const {
+                  cJSON* root = cJSON_CreateObject();
+                  cJSON* rs = cJSON_AddArrayToObject(root, "r");
+                  for (auto& r : reminders_) {
+                      cJSON* o = cJSON_CreateObject();
+                      cJSON_AddNumberToObject(o, "i", r.id);
+                      cJSON_AddNumberToObject(o, "d", (double)r.due);
+                      cJSON_AddBoolToObject(o, "g", r.daily);
+                      cJSON_AddStringToObject(o, "t", r.text.c_str());
+                      cJSON_AddItemToArray(rs, o);
+                  }
+                  cJSON* hs = cJSON_AddArrayToObject(root, "h");
+                  for (auto& h : habits_) {
+                      cJSON* o = cJSON_CreateObject();
+                      cJSON_AddStringToObject(o, "n", h.name.c_str());
+                      cJSON_AddNumberToObject(o, "l", h.last_day);
+                      cJSON_AddNumberToObject(o, "s", h.streak);
+                      cJSON_AddItemToArray(hs, o);
+                  }
+                  char* s = cJSON_PrintUnformatted(root);
+                  std::string out = s ? s : "";
+                  cJSON_free(s);
+                  cJSON_Delete(root);
+                  return out;
+              }
+              void Load(const std::string& json) {
+                  cJSON* root = cJSON_Parse(json.c_str());
+                  const cJSON* o = nullptr;
+                  cJSON_ArrayForEach(o, cJSON_GetObjectItem(root, "r")) {
+                      const cJSON* t = cJSON_GetObjectItem(o, "t");
+                      if (!cJSON_IsString(t) || reminders_.size() >= kMaxReminders) continue;
+                      Reminder r{(int)Num(o, "i"), (int64_t)Num(o, "d"), cJSON_IsTrue(cJSON_GetObjectItem(o, "g")) != 0, t->valuestring};
+                      if (r.id >= next_id_) next_id_ = r.id + 1;
+                      reminders_.push_back(r);
+                  }
+                  cJSON_ArrayForEach(o, cJSON_GetObjectItem(root, "h")) {
+                      const cJSON* n = cJSON_GetObjectItem(o, "n");
+                      if (cJSON_IsString(n) && habits_.size() < kMaxHabits)
+                          habits_.push_back({n->valuestring, (int)Num(o, "l"), (int)Num(o, "s")});
+                  }
+                  cJSON_Delete(root);
+              }
+
+              // --- Telegram komutlari. Donanim isteyenler "handled=false" ile geri doner. ---
+              static void SplitCommand(const std::string& raw, std::string& cmd, std::string& arg) {
+                  const std::string s = Trim(raw);
+                  const size_t p = s.find_first_of(" \n");
+                  cmd = s.substr(0, p);
+                  arg = p == std::string::npos ? "" : Trim(s.substr(p));
+                  const size_t at = cmd.find('@');
+                  if (at != std::string::npos) cmd.resize(at);
+                  for (auto& c : cmd)
+                      if (c >= 'A' && c <= 'Z') c += 32;
+              }
+              std::string Command(const std::string& cmd, const std::string& arg, int64_t now, int64_t up, bool& handled) {
+                  handled = true;
+                  if (cmd == "/start" || cmd == "/yardim")
+                      return "Nova komutları:\n"
+                             "/hatirlat 10dk Çayı kapat\n/hatirlat 18:30 Toplantı\n/hergun 09:00 İlaç\n"
+                             "/liste - hatırlatmalar\n/sil 3 - hatırlatma sil\n"
+                             "/ekle Su iç - alışkanlık ekle\n/yaptim Su iç\n/aliskanliklar\n/kaldir Su iç\n"
+                             "/odak 25 - odaklanma\n/dur\n/mesaj Merhaba - ekranda göster\n"
+                             "/hava\n/ses 60\n/ekran yuz|saat|hava|aliskanlik\n/durum";
+                  if (cmd == "/hatirlat" || cmd == "/hergun") {
+                      std::string when, text;
+                      const size_t p = arg.find(' ');
+                      when = arg.substr(0, p);
+                      text = p == std::string::npos ? "" : Trim(arg.substr(p));
+                      int v;
+                      if (ParseClock(when, v)) return AddReminderAt(now, v, cmd == "/hergun", text);
+                      if (cmd == "/hergun") return "Örnek: /hergun 09:00 İlaç";
+                      size_t d = 0;
+                      while (d < when.size() && when[d] >= '0' && when[d] <= '9') d++;
+                      std::string unit = when.substr(d);
+                      if (unit.empty()) {  // "10 dk Metin"
+                          const size_t q = text.find(' ');
+                          unit = text.substr(0, q);
+                          text = q == std::string::npos ? "" : Trim(text.substr(q));
+                      }
+                      int mul = 0;
+                      if (unit == "dk" || unit == "d" || unit == "m" || unit == "dakika") mul = 1;
+                      if (unit == "sa" || unit == "saat" || unit == "h") mul = 60;
+                      if (mul == 0 || d > 5 || !ParseInt(when.substr(0, d), v))
+                          return "Örnek: /hatirlat 10dk Çayı kapat";
+                      return AddReminderIn(now, v * mul, text);
+                  }
+                  int n = 0;
+                  if (cmd == "/liste") return ListReminders(now);
+                  if (cmd == "/sil") return ParseInt(arg, n) ? DeleteReminder(n) : "Örnek: /sil 3";
+                  if (cmd == "/ekle") return AddHabit(arg);
+                  if (cmd == "/yaptim") return CompleteHabit(now, arg);
+                  if (cmd == "/kaldir") return DeleteHabit(arg);
+                  if (cmd == "/aliskanliklar") return ListHabits(now);
+                  if (cmd == "/odak") return arg.empty() ? StartFocus(up, 25) : ParseInt(arg, n) ? StartFocus(up, n) : "Örnek: /odak 25";
+                  if (cmd == "/dur") return StopFocus();
+                  handled = false;
+                  return "";
+              }
+
+          private:
+              std::vector<Reminder> reminders_;
+              std::vector<Habit> habits_;
+              int next_id_ = 1;
+              int64_t focus_end_ = 0;
+              bool on_break_ = false;
+
+              static double Num(const cJSON* o, const char* k) {
+                  const cJSON* v = cJSON_GetObjectItem(o, k);
+                  return cJSON_IsNumber(v) ? v->valuedouble : 0;
+              }
+              static std::string When(int64_t now, const Reminder& r) {
+                  if (r.daily) return "her gün " + HhMm(r.due);
+                  const int d = Day(r.due) - Day(now);
+                  return (d <= 0 ? "bugün " : d == 1 ? "yarın " : std::to_string(d) + " gün sonra ") + HhMm(r.due);
+              }
+              std::string Add(int64_t due, bool daily, const std::string& raw) {
+                  const std::string text = Clip(raw);
+                  if (text.empty()) return "Ne hatırlatacağımı da yaz.";
+                  if (reminders_.size() >= kMaxReminders) return "En fazla 15 hatırlatma eklenebilir.";
+                  reminders_.push_back({next_id_++, due, daily, text});
+                  dirty = true;
+                  return std::string("Tamam, ") + (daily ? "her gün " : "") + "saat " + HhMm(due) + ": " + text;
+              }
+              int Find(const std::string& key) const {
+                  int n;
+                  for (size_t i = 0; i < habits_.size(); i++)
+                      if (habits_[i].name == key) return (int)i;
+                  if (ParseInt(key, n) && n >= 1 && n <= (int)habits_.size()) return n - 1;
+                  return -1;
+              }
+          };
+          NOVA_EOF
+
+          cat > main/boards/nova-robot/nova_features.h <<'NOVA_EOF'
+          #pragma once
+          #include <functional>
+          #include <mutex>
+          #include <string>
+          #include <vector>
+          #include "nova_core.h"
+
+          // Ekranda gosterilecek bilgiler (ekran kodu her cizimde kopyasini alir).
+          struct NovaView {
+              bool clock_ok = false;
+              std::string clock, temperature, weather;
+              std::string habits;
+              int habits_done = 0, habits_total = 0;
+              int focus_left = 0;
+              bool on_break = false;
+          };
+
+          class NovaFeatures {
+          public:
+              static NovaFeatures& GetInstance() {
+                  static NovaFeatures instance;
+                  return instance;
+              }
+              // show_screen: "yuz", "saat", "hava", "aliskanlik"; bilinmeyen ad icin false.
+              void Start(std::function<bool(const std::string&)> show_screen);
+              NovaView View();
+
+          private:
+              std::mutex mutex_;
+              NovaCore core_;
+              std::function<bool(const std::string&)> show_screen_;
+              std::vector<std::string> outbox_;
+              std::string temperature_, weather_, weather_report_, weather_city_;
+              int64_t weather_next_ = 0, alert_until_ = 0;
+              long long update_offset_ = 0;
+              std::string pair_code_;
+              int pair_tries_ = 0;
+
+              void AddTools();
+              void Tick();
+              void SaveIfDirty();
+              void NetworkLoop();
+              void UpdateWeather(const std::string& city);
+              int PollTelegram(const std::string& token);
+              void HandleMessage(const std::string& token, const std::string& chat, bool is_private, const std::string& text);
+              std::string DeviceCommand(const std::string& cmd, const std::string& arg);
+              bool SendTelegram(const std::string& token, const std::string& chat, const std::string& text);
+              void Notify(const std::string& text);
+              std::string Run(const std::function<std::string()>& action);
+          };
+          NOVA_EOF
+
+          cat > main/boards/nova-robot/nova_features.cc <<'NOVA_EOF'
+          #include "nova_features.h"
+
+          #include "application.h"
+          #include "assets/lang_config.h"
+          #include "board.h"
+          #include "cjson_utils.h"
+          #include "display.h"
+          #include "mcp_server.h"
+          #include "settings.h"
+          #include "web_search_format.h"
+
+          #include <esp_log.h>
+          #include <esp_random.h>
+          #include <esp_timer.h>
+          #include <freertos/FreeRTOS.h>
+          #include <freertos/task.h>
+          #include <wifi_config_group.h>
+          #include <wifi_manager.h>
+          #include <algorithm>
+          #include <cmath>
+          #include <ctime>
+
+          #define TAG "Nova"
+
+          namespace {
+          constexpr char kSavedMark[] = "••••••••";
+
+          int64_t Now() { return (int64_t)time(nullptr); }
+          int64_t Uptime() { return esp_timer_get_time() / 1000000; }
+
+          std::string UrlEncode(const std::string& s) {
+              std::string out;
+              char b[4];
+              for (unsigned char c : s) {
+                  if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+                      out += (char)c;
+                  } else {
+                      snprintf(b, sizeof(b), "%%%02X", c);
+                      out += b;
+                  }
+              }
+              return out;
+          }
+
+          // JSON istegi; hata halinde bos doner. status, HTTP kodudur (0 = baglanti yok).
+          CJsonUniquePtr Request(const std::string& url, const std::string& body, int timeout_ms, int& status) {
+              status = 0;
+              auto network = Board::GetInstance().GetNetwork();
+              auto http = network ? network->CreateHttp(5) : nullptr;
+              if (!http) return nullptr;
+              http->SetTimeout(timeout_ms);
+              if (!body.empty()) {
+                  http->SetHeader("Content-Type", "application/json");
+                  http->SetContent(std::string(body));
+              }
+              if (auto opened = http->Open(body.empty() ? "GET" : "POST", url); !opened) return nullptr;
+              auto code = http->GetStatusCode();
+              if (!code) return nullptr;
+              status = *code;
+              auto text = ReadJsonClipped(*http, 16384, 600);
+              http->Close();
+              if (!text) return nullptr;
+              return CJsonUniquePtr(cJSON_Parse(text->c_str()));
+          }
+
+          std::string JsonBody(const std::function<void(cJSON*)>& fill) {
+              CJsonUniquePtr root(cJSON_CreateObject());
+              fill(root.get());
+              CJsonStringUniquePtr text(cJSON_PrintUnformatted(root.get()));
+              return text ? std::string(text.get()) : "{}";
+          }
+
+          const char* WeatherName(int c) {
+              if (c == 0) return "Açık";
+              if (c <= 2) return "Az bulutlu";
+              if (c == 3) return "Bulutlu";
+              if (c <= 48) return "Sisli";
+              if (c <= 57) return "Çisenti";
+              if (c <= 67) return "Yağmurlu";
+              if (c <= 77) return "Karlı";
+              if (c <= 82) return "Sağanak";
+              if (c <= 86) return "Kar sağanağı";
+              return "Fırtına";
+          }
+
+          bool IsIdle() { return Application::GetInstance().GetDeviceState() == kDeviceStateIdle; }
+          }  // namespace
+
+          // Wi-Fi kurulum sayfasindaki "Nova" bolumu.
+          wifi_config::Group MakeNovaPortalGroup() {
+              using namespace wifi_config;
+              std::vector<Field> fields;
+              Field token;
+              token.id = "token";
+              token.label = "Telegram bot anahtarı (token)";
+              token.help = "BotFather'dan alınır. Kimseyle paylaşma.";
+              token.max_length = 100;
+              token.clearable = true;
+              fields.push_back(token);
+              Field city;
+              city.id = "city";
+              city.label = "Hava durumu için şehir";
+              city.help = "Örnek: Ankara. Boş bırakılırsa hava durumu kapalıdır.";
+              city.max_length = 60;
+              fields.push_back(city);
+
+              Group group;
+              group.id = "nova";
+              group.title = "Nova";
+              group.fields = fields;
+              group.load = [] {
+                  Settings s("nova", false);
+                  Values values;
+                  values["token"] = std::string(s.GetString("token").empty() ? "" : kSavedMark);
+                  values["city"] = s.GetString("city");
+                  return values;
+              };
+              group.save = [](const Values& values) -> SaveResult {
+                  Settings s("nova", true);
+                  if (auto it = values.find("token"); it != values.end()) {
+                      if (auto v = std::get_if<std::string>(&it->second); v != nullptr && *v != kSavedMark) {
+                          const std::string t = NovaCore::Trim(*v);
+                          const bool valid = std::all_of(t.begin(), t.end(), [](unsigned char c) {
+                              return isalnum(c) || c == ':' || c == '_' || c == '-';
+                          });
+                          if (!t.empty() && (!valid || t.find(':') == std::string::npos)) {
+                              SaveResult error;
+                              error.field = "token";
+                              error.error = "Anahtar 123456789:AAH... biçiminde olmalı.";
+                              return error;
+                          }
+                          s.SetString("token", t);
+                          s.SetString("chat", "");  // yeni bot icin yeniden eslestir
+                      }
+                  }
+                  if (auto it = values.find("city"); it != values.end()) {
+                      if (auto v = std::get_if<std::string>(&it->second)) s.SetString("city", NovaCore::Trim(*v));
+                  }
+                  return {};
+              };
+              return group;
+          }
+
+          void NovaFeatures::Start(std::function<bool(const std::string&)> show_screen) {
+              show_screen_ = std::move(show_screen);
+              {
+                  Settings s("nova", false);
+                  core_.Load(s.GetString("data"));
+              }
+              AddTools();
+
+              esp_timer_create_args_t args = {};
+              args.callback = [](void*) {
+                  Application::GetInstance().Schedule([]() { GetInstance().Tick(); });
+              };
+              args.name = "nova_tick";
+              args.skip_unhandled_events = true;
+              esp_timer_handle_t timer = nullptr;
+              ESP_ERROR_CHECK(esp_timer_create(&args, &timer));
+              ESP_ERROR_CHECK(esp_timer_start_periodic(timer, 1000000));
+
+              if (xTaskCreate([](void*) { GetInstance().NetworkLoop(); }, "nova_net", 8192, nullptr, 1, nullptr) != pdPASS) {
+                  ESP_LOGE(TAG, "nova_net gorevi baslatilamadi");
+              }
+          }
+
+          void NovaFeatures::SaveIfDirty() {  // mutex_ alinmisken
+              if (!core_.dirty) return;
+              core_.dirty = false;
+              Settings s("nova", true);
+              s.SetString("data", core_.Save());
+          }
+
+          std::string NovaFeatures::Run(const std::function<std::string()>& action) {
+              std::lock_guard<std::mutex> lock(mutex_);
+              std::string result = action();
+              SaveIfDirty();
+              return result;
+          }
+
+          void NovaFeatures::Notify(const std::string& text) {
+              std::lock_guard<std::mutex> lock(mutex_);
+              if (outbox_.size() < 10) outbox_.push_back(text);
+          }
+
+          // Ana gorevde saniyede bir calisir.
+          void NovaFeatures::Tick() {
+              if (!IsIdle()) {
+                  alert_until_ = 0;
+                  return;
+              }
+              const int64_t up = Uptime();
+              if (alert_until_ > 0) {
+                  if (up < alert_until_) return;
+                  alert_until_ = 0;
+                  Application::GetInstance().DismissAlert();
+              }
+              NovaCore::Fired fired;
+              {
+                  std::lock_guard<std::mutex> lock(mutex_);
+                  if (!core_.Poll(Now(), up, fired)) return;
+                  SaveIfDirty();
+              }
+              alert_until_ = up + 20;
+              show_screen_("yuz");
+              Application::GetInstance().Alert(fired.title.c_str(), fired.text.c_str(), "happy", Lang::Sounds::OGG_SUCCESS);
+              Notify(fired.title + ": " + fired.text);
+          }
+
+          NovaView NovaFeatures::View() {
+              std::lock_guard<std::mutex> lock(mutex_);
+              const int64_t now = Now();
+              NovaView v;
+              v.clock_ok = NovaCore::ClockValid(now);
+              if (v.clock_ok) v.clock = NovaCore::HhMm(now);
+              v.temperature = temperature_;
+              v.weather = weather_;
+              for (auto& h : core_.habits()) {
+                  if (v.habits_total++ < 5)
+                      v.habits += std::string(h.last_day == NovaCore::Day(now) ? "+ " : "- ") + h.name + "\n";
+              }
+              v.habits_done = core_.DoneToday(now);
+              v.focus_left = core_.FocusLeft(Uptime());
+              v.on_break = core_.OnBreak();
+              return v;
+          }
+
+          void NovaFeatures::AddTools() {
+              auto& mcp = McpServer::GetInstance();
+              const std::string none;
+              mcp.AddTool("self.nova.add_reminder",
+                  "Set a reminder, alarm or timer. Use `minutes` for 'in N minutes', or `time` (HH:MM, 24h) for a clock time. "
+                  "Set `daily` true to repeat every day.",
+                  PropertyList({Property("text", kPropertyTypeString),
+                                Property("minutes", kPropertyTypeInteger, 0, 0, 43200),
+                                Property("time", kPropertyTypeString, none),
+                                Property("daily", kPropertyTypeBoolean, false)}),
+                  [this](const PropertyList& p) -> ToolResult {
+                      const auto text = p["text"].value<std::string>();
+                      const auto time = p["time"].value<std::string>();
+                      const int minutes = p["minutes"].value<int>();
+                      const bool daily = p["daily"].value<bool>();
+                      return Run([&]() -> std::string {
+                          int at;
+                          if (!time.empty())
+                              return NovaCore::ParseClock(time, at) ? core_.AddReminderAt(Now(), at, daily, text)
+                                                                    : "Saat HH:MM biçiminde olmalı.";
+                          return core_.AddReminderIn(Now(), minutes, text);
+                      });
+                  });
+              mcp.AddTool("self.nova.list_reminders", "List reminders with their ids.", PropertyList(),
+                  [this](const PropertyList&) -> ToolResult { return Run([&] { return core_.ListReminders(Now()); }); });
+              mcp.AddTool("self.nova.delete_reminder", "Delete a reminder by id. List reminders first to find the id.",
+                  PropertyList({Property("id", kPropertyTypeInteger, 1, 999999)}),
+                  [this](const PropertyList& p) -> ToolResult {
+                      const int id = p["id"].value<int>();
+                      return Run([&] { return core_.DeleteReminder(id); });
+                  });
+              mcp.AddTool("self.nova.habits",
+                  "Manage daily habits. action: 'list', 'add', 'done' (mark completed today) or 'delete'. "
+                  "For done/delete use the exact name or number from the list.",
+                  PropertyList({Property("action", kPropertyTypeString), Property("name", kPropertyTypeString, none)}),
+                  [this](const PropertyList& p) -> ToolResult {
+                      const auto action = p["action"].value<std::string>();
+                      const auto name = p["name"].value<std::string>();
+                      return Run([&]() -> std::string {
+                          if (action == "add") return core_.AddHabit(name);
+                          if (action == "done") return core_.CompleteHabit(Now(), name);
+                          if (action == "delete") return core_.DeleteHabit(name);
+                          return core_.ListHabits(Now());
+                      });
+                  });
+              mcp.AddTool("self.nova.focus", "Start a focus (pomodoro) session, or stop it with minutes = 0. Default 25.",
+                  PropertyList({Property("minutes", kPropertyTypeInteger, 25, 0, 120)}),
+                  [this](const PropertyList& p) -> ToolResult {
+                      const int m = p["minutes"].value<int>();
+                      return Run([&] { return m == 0 ? core_.StopFocus() : core_.StartFocus(Uptime(), m); });
+                  });
+              mcp.AddTool("self.nova.get_weather", "Get today's weather for the user's own city.", PropertyList(),
+                  [this](const PropertyList&) -> ToolResult {
+                      return Run([&] { return weather_report_.empty() ? std::string("Hava durumu ayarlı değil veya henüz alınamadı.") : weather_report_; });
+                  });
+              mcp.AddTool("self.nova.show_screen", "Choose the idle screen: 'yuz' (face), 'saat' (clock), 'hava' (weather) or 'aliskanlik' (habits).",
+                  PropertyList({Property("name", kPropertyTypeString)}),
+                  [this](const PropertyList& p) -> ToolResult { return show_screen_(p["name"].value<std::string>()); });
+              mcp.AddTool("self.nova.send_telegram",
+                  "Send a text message to the owner's own Telegram. Use only when the user asks for it.",
+                  PropertyList({Property("text", kPropertyTypeString)}),
+                  [this](const PropertyList& p) -> ToolResult {
+                      Settings s("nova", false);
+                      if (s.GetString("token").empty() || s.GetString("chat").empty())
+                          return std::string("Telegram henüz bağlı değil.");
+                      const auto text = NovaCore::Trim(p["text"].value<std::string>());
+                      if (text.empty()) return std::string("Mesaj boş.");
+                      Notify(text);
+                      return std::string("Mesaj gönderim sırasına alındı.");
+                  });
+          }
+
+          void NovaFeatures::NetworkLoop() {
+              int wait = 0;
+              while (true) {
+                  vTaskDelay(pdMS_TO_TICKS(1000));
+                  // Sohbet sirasinda agi ve islemciyi sese birak.
+                  if (!IsIdle() || !WifiManager::GetInstance().IsConnected()) continue;
+                  std::string token, chat, city;
+                  {
+                      Settings s("nova", false);
+                      token = s.GetString("token");
+                      chat = s.GetString("chat");
+                      city = s.GetString("city");
+                  }
+                  if (!city.empty() && (city != weather_city_ || Uptime() >= weather_next_)) UpdateWeather(city);
+                  if (wait > 0) {
+                      wait--;
+                      continue;
+                  }
+                  if (token.empty() || chat.empty()) {
+                      std::lock_guard<std::mutex> lock(mutex_);
+                      outbox_.clear();
+                  }
+                  if (token.empty()) continue;
+
+                  std::string next;
+                  {
+                      std::lock_guard<std::mutex> lock(mutex_);
+                      if (!outbox_.empty()) next = outbox_.front();
+                  }
+                  if (!next.empty()) {
+                      if (SendTelegram(token, chat, next)) {
+                          std::lock_guard<std::mutex> lock(mutex_);
+                          if (!outbox_.empty()) outbox_.erase(outbox_.begin());
+                      } else {
+                          wait = 10;
+                      }
+                      continue;
+                  }
+                  const int status = PollTelegram(token);
+                  if (status == 401 || status == 404) {
+                      ESP_LOGE(TAG, "Telegram anahtari gecersiz (HTTP %d)", status);
+                      wait = 300;
+                  } else if (status != 200) {
+                      wait = 10;
+                  }
+              }
+          }
+
+          void NovaFeatures::UpdateWeather(const std::string& city) {
+              weather_next_ = Uptime() + 300;  // hata olursa 5 dk sonra
+              weather_city_ = city;
+              {
+                  std::lock_guard<std::mutex> lock(mutex_);
+                  temperature_.clear();
+                  weather_.clear();
+                  weather_report_.clear();
+              }
+              int status;
+              auto geo = Request("https://geocoding-api.open-meteo.com/v1/search?count=1&language=tr&name=" + UrlEncode(city), "", 10000, status);
+              const cJSON* place = cJSON_GetArrayItem(cJSON_GetObjectItem(geo.get(), "results"), 0);
+              const cJSON* lat = cJSON_GetObjectItem(place, "latitude");
+              const cJSON* lon = cJSON_GetObjectItem(place, "longitude");
+              if (!cJSON_IsNumber(lat) || !cJSON_IsNumber(lon)) {
+                  ESP_LOGW(TAG, "Sehir bulunamadi (HTTP %d)", status);
+                  return;
+              }
+              char url[320];
+              snprintf(url, sizeof(url),
+                       "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code"
+                       "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=1",
+                       lat->valuedouble, lon->valuedouble);
+              auto data = Request(url, "", 10000, status);
+              const cJSON* current = cJSON_GetObjectItem(data.get(), "current");
+              const cJSON* daily = cJSON_GetObjectItem(data.get(), "daily");
+              const cJSON* temp = cJSON_GetObjectItem(current, "temperature_2m");
+              const cJSON* code = cJSON_GetObjectItem(current, "weather_code");
+              auto first = [&](const char* key) {
+                  const cJSON* v = cJSON_GetArrayItem(cJSON_GetObjectItem(daily, key), 0);
+                  return cJSON_IsNumber(v) ? (int)lround(v->valuedouble) : 0;
+              };
+              if (!cJSON_IsNumber(temp) || !cJSON_IsNumber(code)) return;
+              const std::string range = std::to_string(first("temperature_2m_min")) + "° / " + std::to_string(first("temperature_2m_max")) + "°";
+              std::lock_guard<std::mutex> lock(mutex_);
+              temperature_ = std::to_string((int)lround(temp->valuedouble)) + "°";
+              weather_ = city + "\n" + WeatherName(code->valueint) + "\n" + range;
+              weather_report_ = city + ": " + temperature_ + ", " + WeatherName(code->valueint) + ", en düşük/en yüksek " + range +
+                                ", yağış olasılığı %" + std::to_string(first("precipitation_probability_max"));
+              weather_next_ = Uptime() + 1800;
+          }
+
+          bool NovaFeatures::SendTelegram(const std::string& token, const std::string& chat, const std::string& text) {
+              int status;
+              Request("https://api.telegram.org/bot" + token + "/sendMessage", JsonBody([&](cJSON* o) {
+                          cJSON_AddStringToObject(o, "chat_id", chat.c_str());
+                          cJSON_AddStringToObject(o, "text", text.c_str());
+                      }), 10000, status);
+              // 4xx mesajlar tekrar denense de gitmez; sirayi tikamasin.
+              return status == 200 || (status >= 400 && status < 500 && status != 429);
+          }
+
+          int NovaFeatures::PollTelegram(const std::string& token) {
+              int status;
+              auto root = Request("https://api.telegram.org/bot" + token + "/getUpdates?limit=1&timeout=10&allowed_updates=%5B%22message%22%5D&offset=" +
+                                      std::to_string(update_offset_), "", 20000, status);
+              if (status != 200) return status;
+              const cJSON* update = cJSON_GetArrayItem(cJSON_GetObjectItem(root.get(), "result"), 0);
+              const cJSON* id = cJSON_GetObjectItem(update, "update_id");
+              if (!root) return 0;
+              if (!cJSON_IsNumber(id)) return 200;
+              update_offset_ = (long long)id->valuedouble + 1;
+              const cJSON* message = cJSON_GetObjectItem(update, "message");
+              const cJSON* text = cJSON_GetObjectItem(message, "text");
+              const cJSON* chat = cJSON_GetObjectItem(message, "chat");
+              const cJSON* chat_id = cJSON_GetObjectItem(chat, "id");
+              const cJSON* type = cJSON_GetObjectItem(chat, "type");
+              if (!cJSON_IsString(text) || !cJSON_IsNumber(chat_id)) return 200;
+              char number[24];
+              snprintf(number, sizeof(number), "%.0f", chat_id->valuedouble);
+              HandleMessage(token, number, cJSON_IsString(type) && std::string(type->valuestring) == "private", text->valuestring);
+              return 200;
+          }
+
+          void NovaFeatures::HandleMessage(const std::string& token, const std::string& chat, bool is_private, const std::string& text) {
+              std::string cmd, arg, owner;
+              NovaCore::SplitCommand(text, cmd, arg);
+              {
+                  Settings s("nova", false);
+                  owner = s.GetString("chat");
+              }
+              if (owner.empty()) {
+                  // Eslestirme: kod yalnizca robotun ekraninda gorunur.
+                  if (!is_private) return;
+                  if (!pair_code_.empty() && cmd == "/esle" && arg == pair_code_) {
+                      Settings s("nova", true);
+                      s.SetString("chat", chat);
+                      pair_code_.clear();
+                      SendTelegram(token, chat, "Bağlandık! Ben Nova. Komutlar için /yardim yaz.");
+                      return;
+                  }
+                  if (pair_code_.empty() || (cmd == "/esle" && ++pair_tries_ >= 5)) {
+                      char code[8];
+                      snprintf(code, sizeof(code), "%06u", (unsigned)(esp_random() % 1000000));
+                      pair_code_ = code;
+                      pair_tries_ = 0;
+                  }
+                  const std::string shown = "Telegram kodu: " + pair_code_;
+                  Application::GetInstance().Schedule([shown]() {
+                      Board::GetInstance().GetDisplay()->ShowNotification(shown, 60000);
+                  });
+                  SendTelegram(token, chat, "Robotun ekranındaki 6 haneli kodu şöyle gönder: /esle 123456");
+                  return;
+              }
+              if (chat != owner) return;  // baskalarini yok say
+
+              bool handled = false;
+              std::string reply = Run([&] { return core_.Command(cmd, arg, Now(), Uptime(), handled); });
+              if (!handled) reply = DeviceCommand(cmd, arg);
+              SendTelegram(token, chat, reply);
+          }
+
+          std::string NovaFeatures::DeviceCommand(const std::string& cmd, const std::string& arg) {
+              auto& board = Board::GetInstance();
+              if (cmd == "/mesaj") {
+                  const std::string text = NovaCore::Clip(arg, 200);
+                  if (text.empty()) return "Örnek: /mesaj Merhaba";
+                  Application::GetInstance().Schedule([this, text]() {
+                      if (!IsIdle()) return;
+                      alert_until_ = Uptime() + 30;
+                      show_screen_("yuz");
+                      Application::GetInstance().Alert("Telegram", text.c_str(), "happy", Lang::Sounds::OGG_POPUP);
+                  });
+                  return "Ekranda gösteriyorum.";
+              }
+              if (cmd == "/ses") {
+                  int v;
+                  if (!NovaCore::ParseInt(arg, v) || v > 100) return "Örnek: /ses 60";
+                  Application::GetInstance().Schedule([v]() { Board::GetInstance().GetAudioCodec()->SetOutputVolume(v); });
+                  return "Ses: " + arg;
+              }
+              if (cmd == "/ekran") return show_screen_(arg) ? "Ekran değişti." : "Seçenekler: yuz, saat, hava, aliskanlik";
+              if (cmd == "/hava") {
+                  std::lock_guard<std::mutex> lock(mutex_);
+                  return weather_report_.empty() ? "Hava durumu ayarlı değil veya henüz alınamadı." : weather_report_;
+              }
+              if (cmd == "/durum") {
+                  const int volume = board.GetAudioCodec()->output_volume();
+                  std::lock_guard<std::mutex> lock(mutex_);
+                  const int left = core_.FocusLeft(Uptime());
+                  return "Nova çalışıyor\nWi-Fi: " + std::to_string(WifiManager::GetInstance().GetRssi()) + " dBm\nSes: " +
+                         std::to_string(volume) + "\nHatırlatma: " + std::to_string(core_.ReminderCount()) + "\nAlışkanlık: " +
+                         std::to_string(core_.DoneToday(Now())) + "/" + std::to_string(core_.habits().size()) +
+                         (left > 0 ? "\nOdaklanma: " + std::to_string((left + 59) / 60) + " dk kaldı" : "");
+              }
+              return "Bu komutu bilmiyorum. /yardim yaz.";
+          }
+          NOVA_EOF
+
+          cat > main/boards/nova-robot/nova_robot.cc <<'NOVA_EOF'
+          #include "wifi_board.h"
+          #include "application.h"
+          #include "assets/lang_config.h"
+          #include "button.h"
+          #include "codecs/no_audio_codec.h"
+          #include "config.h"
+          #include "display/lcd_display.h"
+          #include "display/lvgl_display/lvgl_theme.h"
+          #include "nova_face.h"
+          #include "nova_features.h"
+
+          #include <driver/spi_common.h>
+          #include <esp_lcd_panel_io.h>
+          #include <esp_lcd_panel_ops.h>
+          #include <esp_lcd_panel_vendor.h>
+          #include <esp_heap_caps.h>
+          #include <esp_timer.h>
+          #include <algorithm>
+          #include <atomic>
+          #include <string>
+
+          LV_FONT_DECLARE(lv_font_montserrat_48);
+
+          // Konusma ve mikrofon siddetini yuze aktarir; agiz gercek sese gore oynar.
+          class NovaCodec : public NoAudioCodecSimplex {
+          public:
+              using NoAudioCodecSimplex::NoAudioCodecSimplex;
+
+              float SpeakerLevel() const {
+                  const int64_t i = (esp_timer_get_time() - play_start_.load()) / 20000;
+                  return i >= 0 && i < parts_.load() ? part_[i].load() / 255.0f : 0;
+              }
+              float MicLevel() const { return mic_.load() / 255.0f; }
+
+          protected:
+              int Write(const int16_t* data, int samples) override {
+                  const int chunk = output_sample_rate_ / 50;  // 20 ms
+                  int n = 0;
+                  for (int i = 0; i < samples && n < kParts; i += chunk, n++)
+                      part_[n] = Loudness(data + i, std::min(chunk, samples - i), speaker_peak_);
+                  play_start_ = esp_timer_get_time();
+                  parts_ = n;
+                  return NoAudioCodecSimplex::Write(data, samples);
+              }
+              int Read(int16_t* dest, int samples) override {
+                  const int n = NoAudioCodecSimplex::Read(dest, samples);
+                  if (n > 0) mic_ = Loudness(dest, n, mic_peak_);
+                  return n;
+              }
+
+          private:
+              static constexpr int kParts = 8;
+              std::atomic<uint8_t> part_[kParts] = {}, mic_ = 0;
+              std::atomic<int> parts_ = 0;
+              std::atomic<int64_t> play_start_ = 0;
+              float speaker_peak_ = 1500, mic_peak_ = 800;
+
+              // Yavas inen tepe degerine gore 0-255: kisik sesle de agiz belirgin oynar.
+              static uint8_t Loudness(const int16_t* d, int n, float& peak) {
+                  int64_t sum = 0;
+                  int count = 0;
+                  for (int i = 0; i < n; i += 4, count++) sum += d[i] < 0 ? -(int)d[i] : d[i];
+                  const float mean = count ? (float)sum / count : 0;
+                  peak = std::max({mean, peak * 0.995f, 500.0f});
+                  return (uint8_t)(255 * std::min(1.0f, mean / peak));
+              }
+          };
+
+          class NovaDisplay : public SpiLcdDisplay {
+          public:
+              using SpiLcdDisplay::SpiLcdDisplay;
+
+              void SetCodec(NovaCodec* codec) { codec_ = codec; }
+
+              void SetupUI() override {
+                  if (setup_ui_called_) return;
+                  // Yuz tamponu PSRAM'de durur (115 KB).
+                  const size_t bytes = LCD_WIDTH * LCD_HEIGHT * 2;
+                  pixels_ = static_cast<uint16_t*>(heap_caps_aligned_alloc(64, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+                  assert(pixels_ != nullptr);
+                  face_.Init(pixels_);
+                  current_theme_ = LvglThemeManager::GetInstance().GetTheme("dark");
+                  SpiLcdDisplay::SetupUI();
+                  DisplayLockGuard lock(this);
+                  // Yuz, hazir emoji katmaninin hemen ustune; yazi cubuklarinin altina.
+                  lv_obj_t* layer = lv_obj_create(lv_screen_active());
+                  lv_obj_remove_style_all(layer);
+                  lv_obj_set_size(layer, LCD_WIDTH, LCD_HEIGHT);
+                  lv_obj_remove_flag(layer, LV_OBJ_FLAG_SCROLLABLE);
+                  lv_obj_move_to_index(layer, lv_obj_get_index(emoji_box_) + 1);
+                  canvas_ = lv_canvas_create(layer);
+                  lv_canvas_set_buffer(canvas_, pixels_, LCD_WIDTH, LCD_HEIGHT, LV_COLOR_FORMAT_RGB565);
+                  lv_obj_set_pos(canvas_, 0, 0);
+                  info_ = lv_obj_create(layer);
+                  lv_obj_remove_style_all(info_);
+                  lv_obj_set_size(info_, LCD_WIDTH, LCD_HEIGHT);
+                  lv_obj_set_style_bg_color(info_, lv_color_black(), 0);
+                  lv_obj_set_style_bg_opa(info_, LV_OPA_COVER, 0);
+                  lv_obj_add_flag(info_, LV_OBJ_FLAG_HIDDEN);
+                  big_ = lv_label_create(info_);
+                  lv_obj_set_style_text_font(big_, &lv_font_montserrat_48, 0);
+                  lv_obj_set_style_text_color(big_, lv_color_hex(0x22D3EE), 0);
+                  small_ = lv_label_create(info_);
+                  lv_obj_set_width(small_, 220);
+                  lv_obj_set_style_text_align(small_, LV_TEXT_ALIGN_CENTER, 0);
+                  lv_obj_set_style_text_color(small_, lv_color_white(), 0);
+                  timer_ = lv_timer_create(
+                      [](lv_timer_t* t) {
+                          auto self = static_cast<NovaDisplay*>(lv_timer_get_user_data(t));
+                          self->Refresh();
+                      },
+                      kFrameMs, this);
+              }
+
+              bool SetEmotion(const char* emotion) override {
+                  DisplayLockGuard lock(this);
+                  face_.SetMood(emotion);
+                  return true;
+              }
+
+              // Herhangi bir gorevden cagrilabilir.
+              bool ShowScreen(const std::string& name) {
+                  for (int i = 0; i < kScreenCount; i++) {
+                      if (name == kScreenNames[i] || (i == kFace && name == "yüz") ||
+                          (i == kHabits && name == "alışkanlık")) {
+                          screen_ = i;
+                          return true;
+                      }
+                  }
+                  return false;
+              }
+              void NextScreen() { screen_ = (screen_ + 1) % kScreenCount; }
+
+          private:
+              enum Screen { kFace, kClock, kWeather, kHabits, kScreenCount };
+              static constexpr const char* kScreenNames[kScreenCount] = {"yuz", "saat", "hava", "aliskanlik"};
+              static constexpr int kFrameMs = 33;
+              NovaFace face_;
+              NovaCodec* codec_ = nullptr;
+              uint16_t* pixels_ = nullptr;
+              lv_timer_t* timer_ = nullptr;
+              float draw_ms_ = 10;
+              lv_obj_t *canvas_ = nullptr, *info_ = nullptr, *big_ = nullptr, *small_ = nullptr;
+              std::atomic<int> screen_ = kFace;
+              int shown_ = kFace, countdown_ = 0;
+
+              // LVGL gorevinde, her karede bir.
+              void Refresh() {
+                  const bool idle = Application::GetInstance().GetDeviceState() == kDeviceStateIdle;
+                  const int wanted = idle ? screen_.load() : (int)kFace;
+                  if (wanted != shown_ || --countdown_ <= 0) {
+                      shown_ = wanted;
+                      countdown_ = 15;
+                      UpdateInfo(idle);
+                  }
+                  if (!lv_obj_has_flag(info_, LV_OBJ_FLAG_HIDDEN)) return;
+
+                  const int64_t start = esp_timer_get_time();
+                  const auto mode = CurrentMode();
+                  float level = 0;
+                  if (codec_ != nullptr && mode == NovaFace::kSpeaking) level = codec_->SpeakerLevel();
+                  if (codec_ != nullptr && mode == NovaFace::kListening) level = codec_->MicLevel();
+                  const auto r = face_.Tick(mode, (uint32_t)(start / 1000), level);
+                  if (r.x1 > r.x0) {
+                      const lv_area_t area = {r.x0, r.y0, r.x1 - 1, r.y1 - 1};
+                      lv_obj_invalidate_area(canvas_, &area);
+                  }
+                  // Cizim uzarsa kare hizini dusur; islemci sese kalsin.
+                  draw_ms_ += ((esp_timer_get_time() - start) / 1000.0f - draw_ms_) * 0.05f;
+                  if (draw_ms_ > 30) face_.SetLite(true);  // kart yetisemezse parlama sadelesir
+                  else if (draw_ms_ < 18) face_.SetLite(false);
+                  lv_timer_set_period(timer_, std::max<uint32_t>(kFrameMs, (uint32_t)(draw_ms_ * 2)));
+              }
+
+              void UpdateInfo(bool idle) {
+                  // Mesaj/hatirlatma gorunurken yuz kalsin.
+                  const bool message = bottom_bar_ != nullptr && !lv_obj_has_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
+                  std::string big, text;
+                  if (idle && !message) {
+                      const NovaView v = NovaFeatures::GetInstance().View();
+                      if (v.focus_left > 0 && shown_ == kFace) {
+                          char b[24];
+                          snprintf(b, sizeof(b), "%02d:%02d", v.focus_left / 60, v.focus_left % 60);
+                          big = b;
+                          text = v.on_break ? "Mola" : "Odaklanma";
+                      } else if (shown_ == kClock) {
+                          big = v.clock_ok ? v.clock : "--:--";
+                          text = v.temperature;
+                      } else if (shown_ == kWeather) {
+                          big = v.temperature.empty() ? "--" : v.temperature;
+                          text = v.weather.empty() ? "Hava durumu yok" : v.weather;
+                      } else if (shown_ == kHabits) {
+                          big = std::to_string(v.habits_done) + "/" + std::to_string(v.habits_total);
+                          text = v.habits_total ? v.habits : "Alışkanlık yok";
+                      }
+                  }
+                  if (big.empty()) {
+                      lv_obj_add_flag(info_, LV_OBJ_FLAG_HIDDEN);
+                      return;
+                  }
+                  // Yazi tipinde buyuk noktali I yok.
+                  for (size_t p; (p = text.find("\xC4\xB0")) != std::string::npos;) text.replace(p, 2, "I");
+                  if (big != lv_label_get_text(big_)) lv_label_set_text(big_, big.c_str());
+                  if (text != lv_label_get_text(small_)) lv_label_set_text(small_, text.c_str());
+                  lv_obj_align(big_, LV_ALIGN_TOP_MID, 0, shown_ == kHabits ? 36 : 62);
+                  lv_obj_align(small_, LV_ALIGN_TOP_MID, 0, shown_ == kHabits ? 98 : 126);
+                  lv_obj_remove_flag(info_, LV_OBJ_FLAG_HIDDEN);
+              }
+
+              static NovaFace::Mode CurrentMode() {
+                  switch (Application::GetInstance().GetDeviceState()) {
+                      case kDeviceStateListening: return NovaFace::kListening;
+                      case kDeviceStateSpeaking: return NovaFace::kSpeaking;
+                      case kDeviceStateConnecting: return NovaFace::kThinking;
+                      default: return NovaFace::kIdle;
+                  }
+              }
+          };
+
+          class NovaRobot : public WifiBoard {
+          private:
+              Button talk_button_;
+              Button volume_up_button_;
+              Button volume_down_button_;
+              NovaDisplay* display_ = nullptr;
+
+              void InitializeDisplay() {
+                  spi_bus_config_t bus = {};
+                  bus.mosi_io_num = LCD_SDA_PIN;
+                  bus.miso_io_num = GPIO_NUM_NC;
+                  bus.sclk_io_num = LCD_SCL_PIN;
+                  bus.quadwp_io_num = GPIO_NUM_NC;
+                  bus.quadhd_io_num = GPIO_NUM_NC;
+                  bus.max_transfer_sz = LCD_WIDTH * LCD_HEIGHT * sizeof(uint16_t);
+                  ESP_ERROR_CHECK(spi_bus_initialize(SPI3_HOST, &bus, SPI_DMA_CH_AUTO));
+
+                  esp_lcd_panel_io_handle_t io = nullptr;
+                  esp_lcd_panel_io_spi_config_t io_config = {};
+                  io_config.cs_gpio_num = LCD_CS_PIN;
+                  io_config.dc_gpio_num = LCD_DC_PIN;
+                  io_config.spi_mode = LCD_SPI_MODE;
+                  io_config.pclk_hz = 40 * 1000 * 1000;
+                  io_config.trans_queue_depth = 10;
+                  io_config.lcd_cmd_bits = 8;
+                  io_config.lcd_param_bits = 8;
+                  ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi(SPI3_HOST, &io_config, &io));
+
+                  esp_lcd_panel_handle_t panel = nullptr;
+                  esp_lcd_panel_dev_config_t panel_config = {};
+                  panel_config.reset_gpio_num = LCD_RST_PIN;
+                  panel_config.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB;
+                  panel_config.bits_per_pixel = 16;
+                  ESP_ERROR_CHECK(esp_lcd_new_panel_st7789(io, &panel_config, &panel));
+                  ESP_ERROR_CHECK(esp_lcd_panel_reset(panel));
+                  ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
+                  ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel, LCD_INVERT));
+
+                  display_ = new NovaDisplay(io, panel, LCD_WIDTH, LCD_HEIGHT, 0, 0, false, false, false);
+              }
+
+              void ChangeVolume(int delta) {
+                  auto codec = GetAudioCodec();
+                  int volume = std::clamp(codec->output_volume() + delta, 0, 100);
+                  codec->SetOutputVolume(volume);
+                  GetDisplay()->ShowNotification(Lang::Strings::VOLUME + std::to_string(volume));
+              }
+
+              void InitializeButtons() {
+                  talk_button_.OnClick([this]() {
+                      auto& app = Application::GetInstance();
+                      if (app.GetDeviceState() == kDeviceStateStarting) {
+                          EnterWifiConfigMode();
+                          return;
+                      }
+                      app.ToggleChatState();
+                  });
+                  talk_button_.OnDoubleClick([this]() { display_->NextScreen(); });
+                  volume_up_button_.OnLongPress([this]() { EnterWifiConfigMode(); });  // ayar sayfasi
+                  volume_up_button_.OnClick([this]() { ChangeVolume(10); });
+                  volume_down_button_.OnClick([this]() { ChangeVolume(-10); });
+              }
+
+          public:
+              NovaRobot()
+                  : talk_button_(TALK_BUTTON_PIN),
+                    volume_up_button_(VOLUME_UP_PIN),
+                    volume_down_button_(VOLUME_DOWN_PIN) {
+                  InitializeDisplay();
+                  display_->SetCodec(static_cast<NovaCodec*>(GetAudioCodec()));
+                  InitializeButtons();
+                  GetBacklight()->RestoreBrightness();
+                  NovaFeatures::GetInstance().Start([this](const std::string& name) { return display_->ShowScreen(name); });
+              }
+
+              AudioCodec* GetAudioCodec() override {
+                  static NovaCodec codec(
+                      AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
+                      SPK_BCLK_PIN, SPK_LRC_PIN, SPK_DIN_PIN, I2S_STD_SLOT_RIGHT,
+                      MIC_SCK_PIN, MIC_WS_PIN, MIC_SD_PIN, I2S_STD_SLOT_LEFT);
+                  return &codec;
+              }
+
+              Display* GetDisplay() override { return display_; }
+
+              Backlight* GetBacklight() override {
+                  static PwmBacklight backlight(LCD_BLK_PIN, false);
+                  return &backlight;
+              }
+          };
+
+          DECLARE_BOARD(NovaRobot);
+          NOVA_EOF
+
+          python3 - <<'NOVA_EOF'
+          def insert(path, anchor, text):
+              s = open(path, encoding="utf-8").read()
+              assert s.count(anchor) == 1, (path, s.count(anchor))
+              open(path, "w", encoding="utf-8").write(s.replace(anchor, text + anchor))
+
+          insert("main/Kconfig.projbuild", "    config BOARD_TYPE_BREAD_COMPACT_WIFI_LCD\n",
+                 '    config BOARD_TYPE_NOVA_ROBOT\n'
+                 '        bool "Nova Robot"\n'
+                 '        depends on IDF_TARGET_ESP32S3\n')
+          insert("main/CMakeLists.txt", "elseif(CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI_LCD)\n",
+                 'elseif(CONFIG_BOARD_TYPE_NOVA_ROBOT)\n'
+                 '    set(BOARD_DIR "nova-robot")\n'
+                 '    set(BUILTIN_TEXT_FONT font_noto_sans_basic_20_4)\n'
+                 '    set(BUILTIN_ICON_FONT font_material_symbols_20_4)\n'
+                 '    set(DEFAULT_EMOJI_COLLECTION noto-color-emoji_32)\n')
+          insert("main/boards/common/portal_settings.cc", "    return groups;\n",
+                 "    groups.push_back(MakeNovaPortalGroup());\n")
+          insert("main/boards/common/portal_settings.cc", "std::vector<wifi_config::Group> MakeXiaozhiPortalSettings() {",
+                 "wifi_config::Group MakeNovaPortalGroup();\n\n")
+          NOVA_EOF
+
+      - name: Derle
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          source "$IDF_PATH/export.sh"
+          python scripts/build.py nova-robot --name nova-robot --language tr-TR --wake-word xzwake_small --wake-word-display-name "Hey Nova"
+          cp build/merged-binary.bin nova-robot.bin
+
+      - name: Yazilimi yukle
+        uses: actions/upload-artifact@v7
+        with:
+          name: nova-robot
+          path: nova-robot.bin
+          if-no-files-found: error
